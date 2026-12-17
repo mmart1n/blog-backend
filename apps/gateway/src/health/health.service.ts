@@ -25,3 +25,8 @@ export function untested(value: number): number {
   const doubled = next * 2;
   return doubled;
 }
+
+// Throwaway: a lint error, to prove the lint gate blocks it.
+export function loose(value: any): unknown {
+  return value;
+}
