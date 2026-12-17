@@ -13,7 +13,7 @@ The repository is public and has one owner. Strangers must not be able to merge 
 - `.github/CODEOWNERS` names the owner for every path.
 - The owner is the only bypass actor, for pull requests only. GitHub does not allow approving your own PR, so bypass is how the owner merges their own work.
 - No collaborators are added. Fork PR workflows require approval and receive no secrets.
-- Squash merge only, with Conventional Commit titles.
+- Feature PRs are squash-merged, with Conventional Commit titles. Release PRs use a merge commit (ADR 0004).
 
 ## Consequences
 - A stranger can open a fork PR but cannot merge it, because merging needs write access.
@@ -21,7 +21,7 @@ The repository is public and has one owner. Strangers must not be able to merge 
 - Required status checks can only be selected in the ruleset after the workflows have run once, so they are added during M2.
 
 ## Settings to apply on GitHub (cannot be done from the repo)
-1. Settings > General > Pull Requests: enable "Allow squash merging" only, set the default message to "Pull request title", enable "Automatically delete head branches".
-2. Settings > Rules > Rulesets: create one ruleset targeting `main` and `development` with the rules above, and add the owner to the bypass list with "For pull requests only".
+1. Settings > General > Pull Requests: enable "Allow squash merging" and "Allow merge commits" (not rebase), set the default squash message to "Pull request title", enable "Automatically delete head branches".
+2. Settings > Rules > Rulesets: create one ruleset for `development` (squash only) and one for `main` (merge commit only), both with the rules above, and add the owner to each bypass list with "For pull requests only".
 3. Settings > Actions > General: "Require approval for all outside collaborators", and set workflow permissions to read-only.
 4. Settings > Code security: enable secret scanning, push protection and Dependabot alerts.

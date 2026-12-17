@@ -1,0 +1,30 @@
+name: PR title
+
+on:
+  pull_request:
+    branches: [development, main]
+    # "edited" re-runs the check after a title fix. "synchronize" reports it on new commits.
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a Conventional Commit title
+        env:
+          # Passed as data. Interpolating the title into the script would allow injection.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|chore|docs|refactor|test|perf|build|ci|style|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo "::error::The PR title must be a Conventional Commit, for example 'feat(posts): add slugs'."
+            exit 1
+          fi

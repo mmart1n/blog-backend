@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 done. Nx skeleton, `libs/config`, gateway skeleton and the Floci spike (ADR 0003).
+Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 (CI) in progress.
 
 ## Product scope (do not expand without asking)
 - Admin creates/edits/deletes posts, each with exactly one cover image.
@@ -61,10 +61,11 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 ## Branching and CI
 - Long-lived: `main` (prod) and `development` (dev). Never commit to either directly.
 - Work on `feature/*`, `fix/*`, `chore/*`, branched from `development`.
+- PR titles must be Conventional Commits (checked in CI).
 - PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), Sonar quality gate, CodeQL.
 - PR development to main is the release PR.
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
-- Conventional Commits. Squash-merge feature PRs only.
+- Conventional Commits. Squash-merge feature PRs. Release PRs use a merge commit (ADR 0004).
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
