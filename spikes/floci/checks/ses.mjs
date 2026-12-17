@@ -28,7 +28,9 @@ export const run = () =>
             new CreateEmailIdentityCommand({ EmailIdentity: from }),
           );
         } catch (error) {
-          if (error.name !== 'AlreadyExistsException') throw error;
+          if (error.name !== 'AlreadyExistsException') {
+            throw error;
+          }
         }
         const out = await ses.send(
           new SendEmailCommand({
@@ -64,7 +66,9 @@ export const run = () =>
       async () => {
         const found = await waitFor(async () => {
           const res = await fetch(`${MAILPIT}/api/v1/messages`);
-          if (!res.ok) return false;
+          if (!res.ok) {
+            return false;
+          }
           const body = await res.json();
           return body.messages?.some((m) => m.Subject === subject);
         }, 10_000);

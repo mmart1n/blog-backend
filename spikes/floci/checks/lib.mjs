@@ -13,13 +13,32 @@ export const clientConfig = {
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Retry `fn` until it returns a truthy value or `timeoutMs` passes. */
+/**
+ * Polling helper: keeps calling `fn` until it returns a truthy value or `timeoutMs` passes.
+ *
+ * `fn` makes ONE quick attempt and returns right away: the thing it was looking for (truthy),
+ * or `undefined`/`false` if it is not there yet. The waiting and the retrying happen here.
+ * Returns the truthy value, or `undefined` if time ran out.
+ */
 export async function waitFor(fn, timeoutMs = 15_000, everyMs = 500) {
-  const end = Date.now() + timeoutMs;
+  const deadline = Date.now() + timeoutMs;
+
+  // Loops until one of the two `return`s below.
   for (;;) {
+    // One attempt. This finishes quickly even when nothing is found yet.
     const value = await fn();
-    if (value) return value;
-    if (Date.now() > end) return undefined;
+
+    // Found what we were waiting for: stop and hand it back.
+    if (value) {
+      return value;
+    }
+
+    // Not found, and out of time: give up.
+    if (Date.now() > deadline) {
+      return undefined;
+    }
+
+    // Not found, still time left: pause briefly, then loop and try again.
     await sleep(everyMs);
   }
 }
@@ -27,7 +46,9 @@ export async function waitFor(fn, timeoutMs = 15_000, everyMs = 500) {
 export const unique = (prefix) => `${prefix}-${Date.now().toString(36)}`;
 
 export function assert(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 /**
