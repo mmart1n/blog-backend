@@ -27,10 +27,43 @@ docker compose -p blog-floci-spike -f compose.yaml -f compose.lambda.yaml up -d
 npm run check:lambda                           # everything above plus Lambda
 ```
 
-Stop and remove only this project's containers and network:
+## Stop everything
+
+Stop and remove only this project's containers and network. Pass the same `-f` files you started
+with, so the override is included when you ran the Lambda checks:
 
 ```sh
-docker compose -p blog-floci-spike down
+docker compose -p blog-floci-spike down                                            # base stack
+docker compose -p blog-floci-spike -f compose.yaml -f compose.lambda.yaml down     # started with Lambda
 ```
+
+### If you ran the Lambda checks
+
+Floci starts one extra container per Lambda function. Compose did not create them, so `down` does not
+know about them and could in principle leave them running. They could also keep the network in use, in
+which case `down` reports that the network has active endpoints. In our own run `down` left none behind
+(only the three unrelated containers on the machine remained), so this is a precaution, not an expected
+step. Check anyway.
+
+1. Run `down` as above, then list what is left:
+   ```sh
+   docker ps -a
+   ```
+2. Floci names its function containers `floci-aws-<function name>-<suffix>` (for example
+   `floci-aws-spike-fn-mxruhaa2-a2fd4547`), and their image shows as a bare ID, not a named image. List
+   only those:
+   ```sh
+   docker ps -a --filter "name=floci-aws-"
+   ```
+3. Remove only the ones that list shows, by explicit name or ID:
+   ```sh
+   docker rm -f <container-name-or-id>
+   ```
+   Do not use `docker container prune`, `docker system prune` or a wildcard, because they also remove
+   your other stopped containers.
+4. If `down` could not remove the network, run it again once those containers are gone.
+
+The pulled images (Floci, Mailpit and the Lambda runtime) stay on disk until you remove them yourself
+with `docker rmi <image>`.
 
 Mailpit UI: http://localhost:8025. Floci: http://localhost:4566 (bound to 127.0.0.1 only).
