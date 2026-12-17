@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { ConfigError } from './config-error.js';
-import { defineConfig } from './define-config.js';
-import { baseEnvSchema, httpServerEnvSchema } from './env-schemas.js';
+import { ConfigError } from './config-error.ts';
+import { defineConfig } from './define-config.ts';
+import { baseEnvSchema, httpServerEnvSchema } from './env-schemas.ts';
 
 const schema = baseEnvSchema.extend(httpServerEnvSchema.shape);
 

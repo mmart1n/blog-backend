@@ -1,3 +1,3 @@
-export * from './lib/config-error.js';
-export * from './lib/define-config.js';
-export * from './lib/env-schemas.js';
+export * from './lib/config-error.ts';
+export * from './lib/define-config.ts';
+export * from './lib/env-schemas.ts';

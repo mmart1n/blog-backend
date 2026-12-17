@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 in progress. Nx skeleton and `libs/config` done, no apps yet. See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
+Status: M1 in progress. Nx skeleton, `libs/config` and the gateway skeleton done. See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
 
 ## Product scope (do not expand without asking)
 - Admin creates/edits/deletes posts, each with exactly one cover image.
@@ -68,8 +68,10 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
+- Relative imports use `.ts` extensions (Node runs source directly in dev; `tsc` rewrites them on build). `erasableSyntaxOnly` is on, so no `enum` or parameter properties.
 - TypeScript strict. No `any` without a comment explaining why.
 - Service layering: `routes, controller, service, repository`. Controllers hold no business logic.
+- Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).
 - Validate every external input with zod at the edge.
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
 - Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`.
@@ -77,11 +79,13 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `TBD (M3)`
+- Run gateway on save (before M3): `npx nx serve gateway` (Node 24 native TypeScript, loads `.env` if present)
 - Test affected / all: `npm run test:affected` / `npm test`
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`
 - Migration create / apply: `TBD`
 - Generate proto / OpenAPI: `TBD`
+- Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
 - Build image for one service: `TBD`
 
 ## Milestones
