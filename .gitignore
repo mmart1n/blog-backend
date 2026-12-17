@@ -159,3 +159,7 @@ vite.config.ts.timestamp-*
 # Claude Code local files
 CLAUDE.local.md
 .claude/settings.local.json
+vitest.config.*.timestamp*
+.vitest
+out-tsc
+test-output

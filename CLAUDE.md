@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 in progress, Nx workspace skeleton only (no apps or libs yet). See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
+Status: M1 in progress. Nx skeleton and `libs/config` done, no apps yet. See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
 
 ## Product scope (do not expand without asking)
 - Admin creates/edits/deletes posts, each with exactly one cover image.

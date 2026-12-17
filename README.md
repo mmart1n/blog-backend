@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M1 in progress: Nx workspace skeleton, no apps yet. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M1 in progress: Nx skeleton and `libs/config`, no apps yet. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
