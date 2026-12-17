@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 in progress. Nx skeleton, `libs/config` and the gateway skeleton done. See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
+Status: M1 done. Nx skeleton, `libs/config`, gateway skeleton and the Floci spike (ADR 0003).
 
 ## Product scope (do not expand without asking)
 - Admin creates/edits/deletes posts, each with exactly one cover image.
@@ -11,7 +11,7 @@ Status: M1 in progress. Nx skeleton, `libs/config` and the gateway skeleton done
 - Posts and comments can be translated on demand into any language, cached in the DB. UI languages: EN and BG.
 
 ## Stack
-TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (comments, translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci (pending the M1 spike). No GraphQL.
+TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (comments, translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL.
 
 ## Architecture
 Services (Express), each in `apps/<name>`:
