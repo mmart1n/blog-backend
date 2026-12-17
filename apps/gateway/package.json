@@ -1,0 +1,26 @@
+{
+  "name": "@blog/gateway",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "nx": {
+    "name": "gateway",
+    "tags": [
+      "type:app"
+    ],
+    "targets": {
+      "serve": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "node --watch --env-file-if-exists=.env --conditions=@blog/source apps/gateway/src/main.ts",
+          "cwd": "{workspaceRoot}"
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@blog/config": "*",
+    "express": "^5.3.0",
+    "tslib": "^2.3.0"
+  }
+}

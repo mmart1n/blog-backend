@@ -1,0 +1,26 @@
+# Floci spike (M1). Everything here is throwaway: M3 replaces it with the real compose.
+# Run only with the explicit project name so nothing else on the machine is matched:
+#   docker compose -p blog-floci-spike up -d
+#   docker compose -p blog-floci-spike down
+name: blog-floci-spike
+
+services:
+  floci:
+    image: floci/floci:2.7.0
+    container_name: blog-floci-spike-floci
+    ports:
+      - '127.0.0.1:4566:4566'
+    environment:
+      # The console sidecar needs the Docker socket and is not wanted here.
+      FLOCI_SERVICES_UI_ENABLED: 'false'
+      # Relay every SES send to Mailpit, as the local email flow will (M11).
+      FLOCI_SERVICES_SES_SMTP_HOST: mailpit
+      FLOCI_SERVICES_SES_SMTP_PORT: '1025'
+    depends_on:
+      - mailpit
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: blog-floci-spike-mailpit
+    ports:
+      - '127.0.0.1:8025:8025' # web UI and API

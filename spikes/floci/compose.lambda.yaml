@@ -1,0 +1,11 @@
+# Opt-in override for the Lambda check ONLY. Mounting the Docker socket lets Floci start
+# containers on the host Docker (Lambda runs in real containers). Use together with compose.yaml:
+#   docker compose -p blog-floci-spike -f compose.yaml -f compose.lambda.yaml up -d
+services:
+  floci:
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      # Lambda containers must reach Floci by its compose service name.
+      FLOCI_HOSTNAME: floci
