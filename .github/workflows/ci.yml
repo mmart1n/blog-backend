@@ -39,10 +39,31 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
-      - name: Lint, typecheck, test and build what the PR affects
+      - name: Lint, typecheck and build what the PR affects
         if: github.event_name == 'pull_request'
-        run: npx nx affected -t lint typecheck test build --base="origin/$GITHUB_BASE_REF" --head=HEAD
+        run: npx nx affected -t lint typecheck build --base="origin/$GITHUB_BASE_REF" --head=HEAD
 
-      - name: Lint, typecheck, test and build everything
+      - name: Lint, typecheck and build everything
         if: github.event_name == 'push'
-        run: npx nx run-many -t lint typecheck test build
+        run: npx nx run-many -t lint typecheck build
+
+      # Tests run on their own because nx would pass --coverage to every target in the command.
+      - name: Test what the PR affects
+        if: github.event_name == 'pull_request'
+        run: npx nx affected -t test --coverage --base="origin/$GITHUB_BASE_REF" --head=HEAD
+
+      - name: Test everything
+        if: github.event_name == 'push'
+        run: npx nx run-many -t test --coverage
+
+      - name: Require 80% coverage of changed lines
+        if: github.event_name == 'pull_request'
+        run: |
+          shopt -s nullglob
+          reports=({apps,libs}/*/test-output/vitest/coverage/lcov.info)
+          if (( ${#reports[@]} == 0 )); then
+            echo "No tested project is affected, so there is nothing to measure."
+            exit 0
+          fi
+          pipx run --spec diff-cover==12.0.0 diff-cover "${reports[@]}" \
+            --compare-branch="origin/$GITHUB_BASE_REF" --fail-under=80
