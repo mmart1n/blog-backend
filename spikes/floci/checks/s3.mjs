@@ -113,7 +113,9 @@ export const run = () =>
             new ReceiveMessageCommand({ QueueUrl, WaitTimeSeconds: 1 }),
           );
           const received = out.Messages?.[0];
-          if (received) seen.push(received.Body.slice(0, 80));
+          if (received) {
+            seen.push(received.Body.slice(0, 80));
+          }
           return received?.Body.includes('covers/b.png') ? received : undefined;
         });
         assert(
