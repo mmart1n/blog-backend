@@ -6,7 +6,7 @@ Current decisions and build order for the blog backend. Individual decisions get
 | Area | Decision |
 |------|----------|
 | Monorepo | Nx, npm, TypeScript strict, Vitest |
-| Identity | Cognito, emulated locally with Floci (confirmed or replaced by the M1 spike) |
+| Identity | Cognito, emulated locally with Floci (confirmed by the M1 spike, ADR 0003) |
 | Relational DB | PostgreSQL via Prisma, with committed migrations |
 | Non-relational DB | DynamoDB (comments, translations) |
 | Messaging | SNS + SQS, with DLQs and a transactional outbox |
@@ -44,6 +44,6 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M16 | Deploy to EKS and Terraform contract (deferred) |
 
 ## Open items
-- Floci coverage of the services above (M1 spike).
+- Cognito confirmation-code delivery locally (M5), and Lambda on `nodejs24.x` in Floci (M8). Both are noted in ADR 0003.
 - Whether Sonar's AI review feature is free (confirm before relying on it).
 - Production translation provider (LibreTranslate is used until then).
