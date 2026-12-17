@@ -62,8 +62,8 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 - Long-lived: `main` (prod) and `development` (dev). Never commit to either directly.
 - Work on `feature/*`, `fix/*`, `chore/*`, branched from `development`.
 - PR titles must be Conventional Commits (checked in CI).
-- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), Sonar quality gate, CodeQL.
-- PR development to main is the release PR.
+- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL.
+- PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release PRs use a merge commit (ADR 0004).
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.

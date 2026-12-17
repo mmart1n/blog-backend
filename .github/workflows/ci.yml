@@ -19,6 +19,9 @@ jobs:
     name: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      # A step's "if" cannot read secrets. Fork and Dependabot PRs get none.
+      HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,3 +70,13 @@ jobs:
           fi
           pipx run --spec diff-cover==12.0.0 diff-cover "${reports[@]}" \
             --compare-branch="origin/$GITHUB_BASE_REF" --fail-under=80
+
+      # The Free plan only analyses main and pull requests into it.
+      - name: SonarQube Cloud quality gate
+        if: env.HAS_SONAR_TOKEN == 'true' && (github.base_ref == 'main' || github.ref == 'refs/heads/main')
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          # Fail this job when the quality gate fails.
+          args: -Dsonar.qualitygate.wait=true
