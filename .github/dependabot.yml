@@ -1,0 +1,36 @@
+# Dependabot reads this file from the default branch (main), so it takes effect after a release.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      # Keeps PR titles valid Conventional Commits.
+      prefix: chore(deps)
+    groups:
+      # Nx packages must move together.
+      nx:
+        patterns: ['nx', '@nx/*']
+      minor-and-patch:
+        patterns: ['*']
+        exclude-patterns: ['nx', '@nx/*']
+        update-types: [minor, patch]
+    ignore:
+      # Nx majors need code migrations, so upgrade with "nx migrate" instead.
+      - dependency-name: nx
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@nx/*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      actions:
+        patterns: ['*']
