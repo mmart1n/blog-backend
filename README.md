@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-Early planning. No code yet. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M1 in progress: Nx workspace skeleton, no apps yet. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
@@ -13,3 +13,12 @@ Early planning. No code yet. See [docs/plan.md](docs/plan.md) for the decisions 
 
 ## Branching
 `main` (production) and `development` are protected. Work happens on `feature/*`, `fix/*` and `chore/*` branches, merged into `development` by pull request. Merged branches are deleted automatically on GitHub. See [docs/decisions/0002-branching-and-repository-rules.md](docs/decisions/0002-branching-and-repository-rules.md).
+
+## Commands
+```sh
+npm install
+npm run lint
+npm test              # all projects
+npm run test:affected # only what changed
+npm run coverage
+```

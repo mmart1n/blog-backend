@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: planning done, no code yet. See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
+Status: M1 in progress, Nx workspace skeleton only (no apps or libs yet). See "Milestones". The overview plan is in `docs/plan.md` and decisions are recorded as ADRs in `docs/decisions/`.
 
 ## Product scope (do not expand without asking)
 - Admin creates/edits/deletes posts, each with exactly one cover image.
@@ -77,9 +77,9 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `TBD (M3)`
-- Test affected / all: `TBD`
-- Lint: `TBD`
-- Coverage: `TBD`
+- Test affected / all: `npm run test:affected` / `npm test`
+- Lint: `npm run lint` (format check: `npm run format:check`)
+- Coverage: `npm run coverage`
 - Migration create / apply: `TBD`
 - Generate proto / OpenAPI: `TBD`
 - Build image for one service: `TBD`
