@@ -83,7 +83,7 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 - Run gateway on save (before M3): `npx nx serve gateway` (Node 24 native TypeScript, loads `.env` if present)
 - Test affected / all: `npm run test:affected` / `npm test`
 - Lint: `npm run lint` (format check: `npm run format:check`)
-- Coverage: `npm run coverage`
+- Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
