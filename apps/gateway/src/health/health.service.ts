@@ -18,3 +18,10 @@ export const ready = async (
   const failed = results.some((result) => result.status === 'rejected');
   return { status: failed ? 'unavailable' : 'ok' };
 };
+
+// Throwaway: deliberately untested, to prove the coverage gate blocks it. Do not merge.
+export function untested(value: number): number {
+  const next = value + 1;
+  const doubled = next * 2;
+  return doubled;
+}
