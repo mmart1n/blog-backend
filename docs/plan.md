@@ -26,7 +26,7 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | # | Milestone |
 |---|-----------|
 | M0 | Repo hygiene: `development` branch, rulesets, CODEOWNERS, README, ADR 0001 |
-| M1 | Nx skeleton, gateway hello-world, `libs/config`, Floci spike (S3, SQS/SNS, Lambda, DynamoDB, Cognito, SES) |
+| M1 | Nx skeleton, gateway skeleton, `libs/config`, Floci spike (S3, SQS/SNS, Lambda, DynamoDB, Cognito, SES) |
 | M2 | CI: lint, test, coverage, Sonar, CodeQL, Dependabot |
 | M3 | Compose: Postgres, Redis, Floci, HTTPS proxy, one-command start with restart on save |
 | M4 | Shared foundations: logging, tracing, Sentry, `problem+json`, retry and breaker, pagination types, i18n errors, security middleware |

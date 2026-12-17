@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import { ConfigError } from './config-error.js';
-import { processEnv } from './env.js';
+import { ConfigError } from './config-error.ts';
+import { processEnv } from './env.ts';
 
 /**
  * Validates environment variables against a zod schema and returns a frozen, typed config.

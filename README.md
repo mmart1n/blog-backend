@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M1 in progress: Nx skeleton and `libs/config`, no apps yet. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M1 in progress: Nx skeleton, `libs/config` and the gateway skeleton. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
@@ -21,4 +21,11 @@ npm run lint
 npm test              # all projects
 npm run test:affected # only what changed
 npm run coverage
+```
+
+### Run the gateway
+```sh
+cp .env.example .env   # optional, defaults work
+npx nx serve gateway   # restarts on save
+curl localhost:3000/health/live
 ```
