@@ -99,7 +99,8 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Seed demo data: `TBD (M7)`
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
-- Build image for one service: `TBD`
+- Build image for one service: `npm run image:<name>` (for example `image:gateway`; Dockerfile in `apps/<name>/`, ADR 0010)
+- Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`)
 
 ## Milestones
 M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.

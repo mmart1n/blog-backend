@@ -85,6 +85,16 @@ One short entry per tool: what it does, what gap it fills next to the other tool
 - **What:** starts the local infrastructure from one file (`compose.yaml`).
 - **Why:** every developer gets the same Postgres, Redis and AWS emulator, with one command and nothing installed on the machine. ADR 0008.
 
+**Docker multi-stage builds**
+- **What:** one Dockerfile with several stages. Early stages install and compile, and the final stage copies only the result.
+- **Gap it fills:** a service needs the compiler and dev dependencies to build, but not to run. Leaving them out makes the image smaller and removes packages that would only add CVEs. ADR 0010.
+- **Where:** `apps/<name>/Dockerfile`, `npm run image:<name>`.
+
+**Distroless base image**
+- **What:** Google's minimal runtime images, holding only the language runtime (here Node 24) and its system libraries, with no shell and no package manager.
+- **Gap it fills:** a normal base image ships a shell, npm and OS tools the service never uses, and they carry CVEs and give an attacker tools. On the gateway, `node:24-alpine` had 25 HIGH CVEs and distroless had none. ADR 0010.
+- **Where:** the runtime stage of every service image.
+
 **PostgreSQL**
 - **What:** the relational database for `users` and `blog` (each with its own database, from M6).
 - **Why:** posts, comments and profiles are relational data with constraints and transactions, which the transactional outbox also relies on (M10).

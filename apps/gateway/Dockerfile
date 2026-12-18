@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+#
+# Production image for the gateway. Build from the repo root (the build context must contain the
+# workspace root and libs/config):
+#   npm run image:gateway
+#
+# Multi-stage build: tools that are only needed to BUILD (TypeScript, Nx, dev dependencies, npm
+# itself) stay in throwaway stages. The final image holds compiled JavaScript, production
+# dependencies and the Node runtime, nothing else. Less code in the image means fewer CVEs and
+# fewer tools for an attacker who gets code execution.
+#
+# Every base image is pinned by digest (ADR 0008). Dependabot proposes new digests (M3).
+# Build and runtime both use Debian 13 (trixie), so native modules compiled in the build stages
+# (Prisma's engines from M6) match the runtime's C library.
+
+ARG BUILD_IMAGE=node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
+
+# ---- build: install everything, compile TypeScript to JavaScript --------------------------
+FROM ${BUILD_IMAGE} AS build
+WORKDIR /repo
+
+# Manifests first, source later: Docker caches each step, so `npm ci` reruns only when a
+# package.json or the lockfile changes, not on every source edit.
+COPY package.json package-lock.json ./
+COPY apps/gateway/package.json apps/gateway/
+COPY libs/config/package.json libs/config/
+RUN npm ci --no-audit --no-fund
+
+COPY tsconfig.base.json ./
+COPY libs/config/ libs/config/
+COPY apps/gateway/ apps/gateway/
+# Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
+# not need the Nx daemon or the project graph. Project references build libs/config first.
+RUN npx tsc --build apps/gateway/tsconfig.lib.json
+
+# ---- prod-deps: only the packages the gateway needs at runtime ----------------------------
+FROM ${BUILD_IMAGE} AS prod-deps
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/gateway/package.json apps/gateway/
+COPY libs/config/package.json libs/config/
+# --workspace limits the install to the gateway and the workspace packages it depends on
+# (@blog/config, linked as a symlink). --omit=dev leaves out TypeScript, Vitest, ESLint and Nx.
+RUN npm ci --omit=dev --workspace @blog/gateway --no-audit --no-fund
+
+# ---- runtime: distroless, no shell, no npm, non-root ------------------------------------
+# Distroless holds the Node binary and the system libraries it needs, and nothing else: no
+# shell, no package manager, no curl. An attacker who gets code execution finds no tools to
+# download or run anything, and Trivy has far less to report (ADR 0010). The trade-off:
+# `docker exec sh` is impossible; debug with logs, `docker debug` or the `:debug` variant.
+FROM ${RUNTIME_IMAGE} AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+
+# Files are copied as root and stay read-only for the app user, so a compromised process cannot
+# rewrite its own code.
+COPY --from=prod-deps /repo/package.json ./
+COPY --from=prod-deps /repo/node_modules ./node_modules
+COPY --from=build /repo/libs/config/package.json libs/config/
+COPY --from=build /repo/libs/config/dist libs/config/dist
+COPY --from=build /repo/apps/gateway/package.json apps/gateway/
+COPY --from=build /repo/apps/gateway/dist apps/gateway/dist
+
+# uid 65532 from the `nonroot` tag, stated explicitly so the intent is visible and a base image
+# change cannot silently switch to root. Kubernetes `runAsNonRoot` (M15) checks for a number.
+USER 65532:65532
+
+EXPOSE 3000
+
+# Exec form, with the distroless entrypoint `/nodejs/bin/node` in front. Node is PID 1 and gets
+# SIGTERM directly, so the graceful shutdown in main.ts runs. With `npm start` in between the
+# signal would not be forwarded and the orchestrator would kill the process mid-request.
+CMD ["apps/gateway/dist/main.js"]

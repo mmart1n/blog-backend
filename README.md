@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy and a one-command start. See [docs/plan.md](docs/plan.md) for the decisions and milestones, [docs/technologies.md](docs/technologies.md) for why each tool is used, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy, a one-command start, and a production image for the gateway. See [docs/plan.md](docs/plan.md) for the decisions and milestones, [docs/technologies.md](docs/technologies.md) for why each tool is used, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
@@ -39,4 +39,10 @@ curl https://localhost/api/v1/health
 # Ctrl+C stops the services; the infra keeps running for a fast restart
 npm run infra:down     # done for the day: stop the infra, keep the data
 ```
-`npm run infra:up` starts only the infra, for example to run one service with `npx nx serve <name>`. See [ADR 0008](docs/decisions/0008-local-dev-environment.md) and [ADR 0009](docs/decisions/0009-edge-proxy.md).
+`npm run infra:up` starts only the infra, for example to run one service with `npx nx serve <name>`.
+
+Prod-like mode runs every service from its production image instead, to check what a deploy would run:
+```sh
+npm run stack          # infra + services from their images, https://localhost
+npm run infra:down     # stops both modes
+``` See [ADR 0008](docs/decisions/0008-local-dev-environment.md) and [ADR 0009](docs/decisions/0009-edge-proxy.md).

@@ -1,8 +1,11 @@
-# Local infrastructure for development (ADR 0008). The Node services run on the host with
-# `nx serve`, and only the stores and emulators run here.
+# Local stack (ADR 0008), in two modes from this one file:
+# - dev mode: only the stores, emulators and proxy run here; the Node services run on the host
+#   with `nx serve` (`npm run dev`).
+# - prod-like mode: the same, plus every service from its production image (`app` profile).
 #
 #   npm run infra:up     start and wait until every service is healthy
-#   npm run infra:down   stop, keep the data
+#   npm run infra:down   stop (both modes), keep the data
+#   npm run stack        prod-like mode: infra plus the services from their images (`app` profile)
 #
 # Wiping the Postgres data is deliberately not a script (see ADR 0008):
 #   docker compose down --volumes
@@ -113,6 +116,36 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  gateway:
+    # Prod-like mode only (ADR 0008): the gateway from its production image, the same image a
+    # deploy would run. The `app` profile keeps it out of a plain `docker compose up` (dev mode,
+    # where the gateway runs on the host). Start it with `npm run stack`.
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    image: blog-gateway:local
+    environment:
+      # Same variable names as dev mode and prod, only the values differ (parity rule).
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: '3000'
+    # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
+    # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).
+    healthcheck:
+      # Distroless has no shell, curl or wget, so Node itself makes the probe.
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    # Gives main.ts time for its own 10 s graceful shutdown before Docker sends SIGKILL.
+    stop_grace_period: 15s
 
 volumes:
   postgres-data:
