@@ -34,3 +34,41 @@ updates:
     groups:
       actions:
         patterns: ['*']
+
+  # Base images in the service Dockerfiles (pinned as tag@digest, ADR 0010). Each new service
+  # Dockerfile adds its folder here.
+  - package-ecosystem: docker
+    directories: ['/apps/gateway']
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      base-images:
+        patterns: ['*']
+
+  # Images of the local stack in compose.yaml (Postgres, Redis, Floci, nginx).
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      compose-images:
+        patterns: ['*']
+
+  # The Trivy version CI runs (.github/trivy/Dockerfile). The cooldown proposes a release only
+  # after it has been public for 7 days. In March 2026 malicious Trivy releases and tags were
+  # live for about 12 hours before they were pulled, so a week's delay would have skipped them.
+  - package-ecosystem: docker
+    directory: /.github/trivy
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+    cooldown:
+      default-days: 7

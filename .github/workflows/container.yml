@@ -1,0 +1,132 @@
+name: Container scan
+
+# Trivy scans what CodeQL and Dependabot cannot see (ADR 0004):
+# - trivy-image: the OS packages and npm packages inside each service image, plus secrets
+#   that slipped into a layer.
+# - trivy-config: risky settings in Dockerfiles (later also Kubernetes YAML, M15).
+#   Trivy does not check compose files.
+
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main]
+  schedule:
+    # Weekly, because new CVEs are published against images whose code has not changed.
+    # Scheduled runs use the default branch (main), so they scan what is released.
+    - cron: '41 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The scan blocks only on findings someone can act on: HIGH or CRITICAL with a fixed version
+  # available. Unfixed ones still appear in the log and the Security tab.
+  TRIVY_SEVERITY: HIGH,CRITICAL
+  # Results go to the Security tab only from pushes and the weekly run. Fork and Dependabot
+  # PRs get a read-only token and cannot upload, and PR results already show in the job log.
+  UPLOAD_SARIF: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  trivy-image:
+    name: trivy-image (${{ matrix.service }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Needed to upload findings to the Security tab.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each service with an image adds one line here.
+        service: [gateway]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the pinned Trivy image
+        # Pinned by digest in .github/trivy/Dockerfile, where Dependabot can update it.
+        run: echo "TRIVY_IMAGE=$(sed -n 's/^FROM //p' .github/trivy/Dockerfile)" >> "$GITHUB_ENV"
+
+      - name: Build the image
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: docker build -f "apps/$SERVICE/Dockerfile" -t "blog-$SERVICE:ci" .
+
+      - name: Write the report for the Security tab
+        if: env.UPLOAD_SARIF == 'true'
+        env:
+          SERVICE: ${{ matrix.service }}
+        # Every severity, never fails: this run only feeds the report. The gate is the next step.
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            -v "$PWD:/src" -w /src \
+            "$TRIVY_IMAGE" image --scanners vuln,secret --ignorefile .trivyignore \
+            --format sarif --output trivy-image.sarif "blog-$SERVICE:ci"
+
+      - name: Upload to the Security tab
+        if: env.UPLOAD_SARIF == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image-${{ matrix.service }}
+
+      - name: Fail on fixable HIGH or CRITICAL findings
+        env:
+          SERVICE: ${{ matrix.service }}
+        # The vulnerability database is downloaded fresh on every run (cached only within this
+        # job), so even an older Trivy binary knows about CVEs published today.
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            -v "$PWD:/src" -w /src \
+            "$TRIVY_IMAGE" image --scanners vuln,secret --ignorefile .trivyignore \
+            --severity "$TRIVY_SEVERITY" --ignore-unfixed --exit-code 1 "blog-$SERVICE:ci"
+
+  trivy-config:
+    name: trivy-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the pinned Trivy image
+        run: echo "TRIVY_IMAGE=$(sed -n 's/^FROM //p' .github/trivy/Dockerfile)" >> "$GITHUB_ENV"
+
+      # .github/trivy holds only the Trivy pin. It is never built, so its findings (root user,
+      # no healthcheck) do not apply. spikes/ is throwaway code outside the workspace.
+      - name: Write the report for the Security tab
+        if: env.UPLOAD_SARIF == 'true'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$TRIVY_IMAGE" config \
+            --skip-dirs .github/trivy --skip-dirs spikes --ignorefile .trivyignore \
+            --format sarif --output trivy-config.sarif .
+
+      - name: Upload to the Security tab
+        if: env.UPLOAD_SARIF == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+      - name: Fail on HIGH or CRITICAL misconfigurations
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$TRIVY_IMAGE" config \
+            --skip-dirs .github/trivy --skip-dirs spikes --ignorefile .trivyignore \
+            --severity "$TRIVY_SEVERITY" --exit-code 1 .

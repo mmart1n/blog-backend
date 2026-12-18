@@ -9,15 +9,16 @@
 # dependencies and the Node runtime, nothing else. Less code in the image means fewer CVEs and
 # fewer tools for an attacker who gets code execution.
 #
-# Every base image is pinned by digest (ADR 0008). Dependabot proposes new digests (M3).
+# Every base image is pinned by digest (ADR 0008), written literally in a FROM line:
+# Dependabot updates image references it finds in FROM lines, not values hidden in ARGs.
 # Build and runtime both use Debian 13 (trixie), so native modules compiled in the build stages
 # (Prisma's engines from M6) match the runtime's C library.
 
-ARG BUILD_IMAGE=node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
+# ---- base: the build image, written once and shared by the two build stages --------------
+FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS base
 
 # ---- build: install everything, compile TypeScript to JavaScript --------------------------
-FROM ${BUILD_IMAGE} AS build
+FROM base AS build
 WORKDIR /repo
 
 # Manifests first, source later: Docker caches each step, so `npm ci` reruns only when a
@@ -35,7 +36,7 @@ COPY apps/gateway/ apps/gateway/
 RUN npx tsc --build apps/gateway/tsconfig.lib.json
 
 # ---- prod-deps: only the packages the gateway needs at runtime ----------------------------
-FROM ${BUILD_IMAGE} AS prod-deps
+FROM base AS prod-deps
 WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
@@ -49,7 +50,7 @@ RUN npm ci --omit=dev --workspace @blog/gateway --no-audit --no-fund
 # shell, no package manager, no curl. An attacker who gets code execution finds no tools to
 # download or run anything, and Trivy has far less to report (ADR 0010). The trade-off:
 # `docker exec sh` is impossible; debug with logs, `docker debug` or the `:debug` variant.
-FROM ${RUNTIME_IMAGE} AS runtime
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 

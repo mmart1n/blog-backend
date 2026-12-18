@@ -68,7 +68,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
 - Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
-- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL.
+- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
