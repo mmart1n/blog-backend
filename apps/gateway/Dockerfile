@@ -15,7 +15,7 @@
 # (Prisma's engines from M6) match the runtime's C library.
 
 # ---- base: the build image, written once and shared by the two build stages --------------
-FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS base
+FROM node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b AS base
 
 # ---- build: install everything, compile TypeScript to JavaScript --------------------------
 FROM base AS build
