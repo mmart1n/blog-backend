@@ -65,3 +65,4 @@ Runtime switches the admin can flip without a redeploy, to show the kill-switch 
 - OpenFeature SDK or own code for feature flags (M12).
 - Whether Sonar's AI review feature is free (confirm before relying on it).
 - Production translation provider (LibreTranslate is used until then).
+- Hosting at M14: self-hosted from the Mac through a Cloudflare Tunnel (outbound-only, no open ports, home IP hidden, real domain with a publicly trusted certificate in front of the nginx edge, free but needs a domain on Cloudflare) or AWS (CloudFront + ALB, about 16–20 USD a month for the ALB). The trusted proxy hop count follows the choice.
