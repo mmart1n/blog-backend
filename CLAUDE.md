@@ -11,6 +11,7 @@ The goal is to show each production technology once, with the bare minimum of fe
 - Users can change or reset their password, log out everywhere and delete their account (their comments stay, shown as "Deleted user").
 - Search over posts. Live comment notifications over WebSockets. Scheduled jobs purge unconfirmed accounts and old outbox rows.
 - Posts and comments can be translated on demand into any language, cached in the DB. UI languages: EN and BG.
+- The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
 TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
@@ -78,7 +79,10 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).
 - Validate every external input with zod at the edge.
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
-- Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`.
+- Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
+- Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.
+- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors, using the shared helpers from M4.
+- Comment generously: the owner is learning from this code. Explain why the code does what it does, name the pattern or attack it handles (for example "transactional outbox", "login CSRF"), and note what would go wrong without it. Don't narrate what each line obviously does. Tests also say in a comment what behaviour they protect.
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 
 ## Commands (fill in as milestones land)
@@ -88,6 +92,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
+- Seed demo data: `TBD (M7)`
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
 - Build image for one service: `TBD`
