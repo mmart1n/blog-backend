@@ -83,7 +83,7 @@ services:
     # Edge proxy (ADR 0009): one HTTPS origin, /api/* to the gateway, everything else to the
     # Angular SSR server. Stands in for CloudFront + ALB on AWS. Needs `npm run certs` once.
     # The unprivileged image runs as uid 101 and listens on 8443 instead of 443.
-    image: nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    image: nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
     environment:
       # Dev mode defaults: the services run on the host (ADR 0008). Prod-like mode overrides
       # these with compose service names.
