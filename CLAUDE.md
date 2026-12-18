@@ -64,7 +64,8 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Branching and CI
 - Long-lived: `main` (prod) and `development` (dev). Never commit to either directly.
-- Work on `feature/*`, `fix/*`, `chore/*`, branched from `development`.
+- Work on `feature/*`, `fix/*`, `chore/*`, branched from `development`. The branch name starts with its issue number, for example `feature/61-request-logging`.
+- Every PR has an issue (form in `.github/ISSUE_TEMPLATE/task.yml`) in the current GitHub milestone, and the PR description starts with `Closes #N`. Squash commits carry the PR description, so the issue closes when the work reaches `main` at release: an open issue means "not released yet" (ADR 0011).
 - Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
 - Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
@@ -108,6 +109,7 @@ M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + H
 ## How Claude should work here
 - Plan first for anything beyond one file. Wait for approval on structural changes.
 - One milestone item is one small PR on its own branch. Do not bundle.
+- Before starting a PR's work, Claude opens its issue with `gh issue create` (Context, Scope, Out of scope, Done when) in the current milestone, after the owner approved the plan. This is a standing permission for issues only.
 - Claude pushes branches only when asked. The owner opens and merges PRs. Never `gh pr create` or merge unless told. Never touch `main` or `development` directly.
 - Do not commit unless asked.
 - Never add a dependency, service, queue or AWS resource outside the current milestone without asking. Budget is tight, so state the cost of anything that adds an AWS resource.
