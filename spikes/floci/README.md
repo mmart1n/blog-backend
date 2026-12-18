@@ -10,6 +10,9 @@ Region: `eu-central-1` by default (`AWS_REGION` overrides it). Only things AWS f
 
 ## Run
 
+The main stack (`compose.yaml` at the repo root, ADR 0008) also uses port 4566, so stop it first with
+`npm run infra:down` from the repo root.
+
 All Docker commands use the explicit project name `blog-floci-spike`, so they can only ever touch the
 containers and network defined in `compose.yaml`.
 

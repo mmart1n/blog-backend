@@ -1,0 +1,80 @@
+# Local infrastructure for development (ADR 0008). The Node services run on the host with
+# `nx serve`, and only the stores and emulators run here.
+#
+#   npm run infra:up     start and wait until every service is healthy
+#   npm run infra:down   stop, keep the data
+#
+# Wiping the Postgres data is deliberately not a script (see ADR 0008):
+#   docker compose down --volumes
+#
+# Rules for this file:
+# - Images are pinned as `tag@sha256:digest`. The tag is for humans; Docker uses only the
+#   digest, so a re-pushed tag (accident or registry compromise) can never change what runs.
+#   Dependabot proposes new digests as reviewed PRs (M3).
+# - Ports bind to 127.0.0.1 only. Without that, Docker publishes on every interface and the
+#   database would be reachable from the café Wi-Fi, bypassing the macOS firewall.
+# - Infra is added only when its milestone needs it (Mailpit M5/M11, OpenSearch M10).
+# - Every value comes from `.env` (copy `.env.example`). `${VAR:?}` makes compose stop with
+#   an error instead of silently starting a database with an empty password.
+name: blog
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      # From Postgres 18 the image keeps data in a per-major subfolder (PGDATA is
+      # /var/lib/postgresql/18/docker), so the volume is mounted at the parent. Mounting the old
+      # /var/lib/postgresql/data path would leave the real data in an anonymous volume, which
+      # the next `compose up` after a `down` does not reuse, so the data would seem to vanish.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # pg_isready answers "accepting connections" only once startup and init scripts are
+      # done, so `compose up --wait` never hands a half-started database to a migration.
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    # requirepass mirrors prod, where ElastiCache runs with AUTH, so REDIS_URL has the same
+    # shape (redis://:password@host:6379) in every environment. No volume: sessions and rate
+    # limit counters are disposable locally, and losing them only logs you out.
+    command:
+      [
+        'redis-server',
+        '--requirepass',
+        '${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}',
+      ]
+    environment:
+      # Lets the healthcheck authenticate without putting the password on its command line.
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  floci:
+    # Local AWS emulator (ADR 0003). The image ships its own healthcheck, which `--wait` uses.
+    # No Docker socket here: Floci would then control the host Docker. The opt-in socket
+    # override arrives with the Lambda in M8.
+    image: floci/floci:2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687
+    environment:
+      # The web console needs the Docker socket and is not wanted.
+      FLOCI_SERVICES_UI_ENABLED: 'false'
+    ports:
+      # Same port as the M1 spike (spikes/floci), so only one of the two can run at a time.
+      - '127.0.0.1:4566:4566'
+
+volumes:
+  postgres-data:
