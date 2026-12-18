@@ -15,7 +15,8 @@
     "format:check": "prettier --check .",
     "infra:up": "sh scripts/preflight.sh && docker compose up -d --wait",
     "infra:down": "docker compose down",
-    "certs": "sh scripts/dev-certs.sh"
+    "certs": "sh scripts/dev-certs.sh",
+    "dev": "sh scripts/dev.sh"
   },
   "workspaces": [
     "apps/*",

@@ -10,6 +10,7 @@
     ],
     "targets": {
       "serve": {
+        "continuous": true,
         "executor": "nx:run-commands",
         "options": {
           "command": "node --watch --env-file-if-exists=.env --conditions=@blog/source apps/gateway/src/main.ts",

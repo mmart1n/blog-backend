@@ -88,10 +88,10 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 
 ## Commands (fill in as milestones land)
-- Start everything, restart on save: `TBD (M3)`
+- Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
 - Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`). Wipe data: `docker compose down --volumes`
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
-- Run gateway on save (before M3): `npx nx serve gateway` (Node 24 native TypeScript, loads `.env` if present)
+- Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Test affected / all: `npm run test:affected` / `npm test`
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
