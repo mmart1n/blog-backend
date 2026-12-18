@@ -10,6 +10,7 @@ M1 in progress: Nx skeleton, `libs/config` and the gateway skeleton. See [docs/p
 ## Requirements
 - Node.js 24 (`nvm use`)
 - Docker
+- mkcert, for local HTTPS (`brew install mkcert && mkcert -install`, once per machine)
 
 ## Branching
 `main` (production) and `development` are protected. Work happens on `feature/*`, `fix/*` and `chore/*` branches, merged into `development` by pull request. Merged branches are deleted automatically on GitHub. See [docs/decisions/0002-branching-and-repository-rules.md](docs/decisions/0002-branching-and-repository-rules.md).
@@ -23,9 +24,12 @@ npm run test:affected # only what changed
 npm run coverage
 ```
 
-### Run the gateway
+### Run locally
 ```sh
-cp .env.example .env   # optional, defaults work
+cp .env.example .env   # compose needs it
+npm run certs          # once: local HTTPS certificate for https://localhost
+npm run infra:up       # Postgres, Redis, Floci and the HTTPS proxy, waits until healthy
 npx nx serve gateway   # restarts on save
-curl localhost:3000/health/live
+curl https://localhost/api/v1/health
+npm run infra:down     # stop, keep the data
 ```
