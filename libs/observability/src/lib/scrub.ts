@@ -70,6 +70,20 @@ export function scrubSecrets<T>(value: T): T {
  * `seen` holds the objects already visited on the current path, to stop on circular objects.
  * Example: `const a = {}; a.self = a;`. Walking `a` would visit `a.self`, which is `a` again,
  * forever, until the process crashes with a stack overflow.
+ *
+ * Why a set: the question asked for every object is "have I been here already?". A set answers
+ * that instantly, however many objects it holds. An array would have to be searched one by one.
+ * Sets compare objects by identity (is it the very same object in memory), not by content, which
+ * is exactly right: two different users that both look like `{ name: 'Ann' }` are not a circle.
+ *
+ * Why a `WeakSet` rather than a normal `Set`: a WeakSet holds its objects "weakly", meaning it
+ * does not stop the garbage collector from freeing them. A normal Set keeps every object it holds
+ * alive for as long as the Set itself is alive. Here that difference is small, because the set
+ * lives for one call and every object is removed again on the way back up (see `seen.delete`).
+ * WeakSet is still the right default: it is the standard tool for "remember these objects
+ * without owning them", it only accepts objects (a string could never be a circle anyway), and if
+ * this set were ever kept around longer, for example cached between calls, it could not quietly
+ * keep every logged object in memory (a memory leak).
  */
 function scrub(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   // Strings, numbers, booleans, null and undefined hold no fields, so there is nothing to hide.
