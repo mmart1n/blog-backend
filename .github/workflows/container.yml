@@ -60,17 +60,32 @@ jobs:
           SERVICE: ${{ matrix.service }}
         run: docker build -f "apps/$SERVICE/Dockerfile" -t "blog-$SERVICE:ci" .
 
-      - name: Write the report for the Security tab
-        if: env.UPLOAD_SARIF == 'true'
+      - name: Print the full report
         env:
           SERVICE: ${{ matrix.service }}
-        # Every severity, never fails: this run only feeds the report. The gate is the next step.
+        # Every finding at every severity, including those with no fix yet, for the job log.
+        # Never fails: the gate is a later step.
         run: |
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
             -v "$PWD:/src" -w /src \
-            "$TRIVY_IMAGE" image --scanners vuln,secret --ignorefile .trivyignore \
+            "$TRIVY_IMAGE" image --scanners vuln,secret --ignorefile .trivyignore "blog-$SERVICE:ci"
+
+      - name: Write the report for the Security tab
+        if: env.UPLOAD_SARIF == 'true'
+        env:
+          SERVICE: ${{ matrix.service }}
+        # Only findings with a fixed version, at every severity (ADR 0004). The Security tab is a
+        # to-do list: an alert nobody can act on (no fix exists yet) only buries the ones that
+        # matter. Such a finding appears there automatically once a fix is published, and the
+        # full list is always in the step above.
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            -v "$PWD:/src" -w /src \
+            "$TRIVY_IMAGE" image --scanners vuln,secret --ignorefile .trivyignore --ignore-unfixed \
             --format sarif --output trivy-image.sarif "blog-$SERVICE:ci"
 
       - name: Upload to the Security tab
