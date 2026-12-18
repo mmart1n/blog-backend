@@ -26,14 +26,21 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
-RUN npm ci --no-audit --no-fund
+# --ignore-scripts: npm would otherwise run every dependency's install scripts (preinstall,
+# postinstall) during the build. That is how npm supply-chain worms such as Shai-Hulud (2025)
+# spread: one compromised package runs code on every machine that installs it. Nothing here
+# needs a script: only nx and fsevents have one, and neither is used in the image. A future
+# dependency that really needs a build step (Prisma's client, M6) gets it as an explicit RUN.
+RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY tsconfig.base.json ./
 COPY libs/config/ libs/config/
 COPY apps/gateway/ apps/gateway/
 # Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
 # not need the Nx daemon or the project graph. Project references build libs/config first.
-RUN npx tsc --build apps/gateway/tsconfig.lib.json
+# The binary is called by path, not through `npx`: if it were ever missing, npx would download
+# whatever package answers to that name from the registry and run it.
+RUN ./node_modules/.bin/tsc --build apps/gateway/tsconfig.lib.json
 
 # ---- prod-deps: only the packages the gateway needs at runtime ----------------------------
 FROM base AS prod-deps
@@ -43,7 +50,7 @@ COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
 # --workspace limits the install to the gateway and the workspace packages it depends on
 # (@blog/config, linked as a symlink). --omit=dev leaves out TypeScript, Vitest, ESLint and Nx.
-RUN npm ci --omit=dev --workspace @blog/gateway --no-audit --no-fund
+RUN npm ci --omit=dev --workspace @blog/gateway --ignore-scripts --no-audit --no-fund
 
 # ---- runtime: distroless, no shell, no npm, non-root ------------------------------------
 # Distroless holds the Node binary and the system libraries it needs, and nothing else: no
