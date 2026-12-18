@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy, a one-command start, and a production image for the gateway. See [docs/plan.md](docs/plan.md) for the decisions and milestones, [docs/technologies.md](docs/technologies.md) for why each tool is used, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M3 done: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy, a one-command start with restart on save, a prod-like mode running the gateway's production image, and Trivy scans in CI. Next: M4, shared foundations. See [docs/plan.md](docs/plan.md) for the decisions and milestones, [docs/technologies.md](docs/technologies.md) for why each tool is used, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
