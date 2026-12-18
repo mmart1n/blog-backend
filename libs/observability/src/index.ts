@@ -1,1 +1,2 @@
-export * from './lib/observability.ts';
+export * from './lib/logger.ts';
+export * from './lib/scrub.ts';
