@@ -157,3 +157,49 @@ Three settings on Node's HTTP server decide how long a connection or a request m
 - **What:** OpenTelemetry's auto-instrumentation records a span for each request by patching `http` and `express` while they are being loaded.
 - **What goes wrong:** ES module imports are hoisted, so by the time any line of `main.ts` runs, Express is already loaded. Started from there, the SDK patches nothing, and there are silently no traces: no error, just an empty Jaeger.
 - **The fix:** `node --import ./instrumentation.ts main.ts`. `--import` runs the SDK, and the ESM loader hook it registers, before the app's own imports. Every way a service starts has to change: the `nx serve` target, the Dockerfile `CMD` and `scripts/dev.sh`. Because the failure is silent, a test asserts that a request produces a span.
+
+**Correlation id and `AsyncLocalStorage`** (M4, logging PR; M6 gRPC; M10 events)
+- **What:** one id per incoming request, written on every log line that request causes, in every service it reaches. Searching the logs for that id shows the whole story of one request, even with hundreds of requests mixed together:
+  ```
+  {"msg":"post created","correlationId":"01938a7c-…","service":"gateway",…}
+  {"msg":"cache miss","correlationId":"01938a7c-…","service":"blog",…}
+  ```
+- **Which lines carry it:** pino writes a line only when code calls it. Request logging (pino-http) adds one automatic line per request when the response is finished, with method, URL, status and duration. Everything else is logged on purpose (`logger.warn('cache miss')`). Both kinds carry the id.
+
+*Why `AsyncLocalStorage`*
+- **The problem:** Node runs all requests on one thread, taking turns. While request A waits for the database, Node works on request B. A global variable cannot hold "the current request's id":
+  ```
+  let currentId;                           // shared by everyone
+  A: currentId = 'A'; await db.query()     ── A waits ──┐
+  B: currentId = 'B'; await db.query()                  │
+  A: resumes, logger.info('done')   ◀───────────────────┘
+     → writes correlationId 'B'   ✗ wrong request
+  ```
+- **The obvious alternative:** pass the id as an argument through every controller, service, repository and helper. Every signature grows, code we do not control (libraries, callbacks) breaks the chain, and one forgotten argument means lines without an id.
+- **What it does:** `AsyncLocalStorage` (built into Node, `node:async_hooks`) is a box that follows one chain of async work, like thread-local storage in Java or C#, but for promises and callbacks. `storage.run({ correlationId: 'A' }, handleA)` makes everything `handleA` calls or awaits, however deep and however much later, see `'A'`. Request B in its own `run` sees `'B'`. They cannot mix, even though they interleave on one thread.
+- **When the id goes away:** never explicitly. When the request is finished, its async chain has nothing left to run, nothing refers to the stored value any more, and the garbage collector frees it like any unused object. There is no cleanup step to forget. That is why the code uses `run()` and not `enterWith()`, which sets a value with no clear end and is easy to leak.
+- **The one trap:** something long-lived created inside a request keeps that request's context for as long as it lives. A Redis client created lazily on the first request would write that first request's id on its reconnect logs for hours, and so would a `setInterval` started in a handler. Create long-lived things (clients, timers, pools) at startup in `main.ts`, outside any request.
+
+*How the id travels between services*
+- Memory is not shared between services, so the id travels inside the messages:
+  ```
+  Browser ──HTTP──▶ gateway   creates the id, returns it as X-Request-Id
+                      │ gRPC: id in metadata (gRPC's headers)
+                      ▼
+                    blog      reads it from the metadata
+                      │ event via outbox → SNS/SQS: id in the envelope's `correlationId`
+                      ▼
+                    worker    reads it from the envelope
+  ```
+- The gateway creates the id itself and ignores any id the browser sends: a client-chosen id could be anything, for example a very long string or one with line breaks that fakes extra log lines (log injection).
+- Related but different: OpenTelemetry (tracing PR) carries a *trace id* along the same paths in the standard `traceparent` header. The correlation id is for searching logs, the trace id for the timing diagram in Jaeger. Both go on every log line, so you can jump from one to the other.
+
+*Where each service touches it*
+
+The code lives once, in `libs/observability`. Each service is its own process with its own storage, and only its edges use it:
+
+| Where | What is called | Examples |
+|---|---|---|
+| Entry points | `runWithCorrelationId(id, handler)` wraps the handling of each incoming request or message | gateway HTTP middleware (M4), gRPC server interceptor in `users` and `blog` (M6), SQS consumer in `worker` (M10), each scheduled job run with a new id (M11) |
+| Exit points | `getCorrelationId()` reads the id to pass it on | gRPC client interceptor (M6), the outbox when it writes an event (M10) |
+| Everything in between | nothing | controllers, services and repositories just call `logger.info(...)`; the logger reads the id by itself (pino's `mixin`) |
