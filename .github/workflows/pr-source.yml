@@ -1,0 +1,47 @@
+name: PR source
+
+# GitHub rulesets cannot restrict which branch a pull request comes from, so this
+# check does it. It is a required status check in the `main` ruleset (ADR 0007):
+# only release PRs from `development` and hotfix PRs from `hotfix/*` may target `main`.
+
+on:
+  pull_request:
+    branches: [main]
+    # "edited" also fires when a PR's base branch is changed, so a PR retargeted
+    # to `main` is checked too. "synchronize" reports the check on new commits.
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-source:
+    name: pr-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Allow only development and hotfix/* into main
+        env:
+          # Passed as data. Interpolating branch names into the script would allow injection.
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          # A fork can name its own branch `development`. Checking the branch name
+          # alone would let it through, so the PR must also come from this repository.
+          if [[ "$HEAD_REPO" != "$BASE_REPO" ]]; then
+            echo "::error::Pull requests into main must come from a branch in this repository, not a fork."
+            exit 1
+          fi
+          case "$HEAD_REF" in
+            development | hotfix/?*)
+              echo "Source branch '$HEAD_REF' may target main."
+              ;;
+            *)
+              echo "::error::Only 'development' (release) and 'hotfix/*' branches may open pull requests into main. This one is '$HEAD_REF'."
+              exit 1
+              ;;
+          esac
