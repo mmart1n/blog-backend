@@ -1,0 +1,31 @@
+# Issue form for one unit of work: one issue, one branch, one PR (ADR 0011).
+# GitHub renders this as a form, so every issue has the same sections.
+name: Task
+description: One unit of work that becomes one pull request.
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this is needed. What problem it solves, or which milestone item it is.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What the PR will change.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this deliberately does not do, so the PR stays small.
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: How we can tell it works (checks, commands, behaviour).
+    validations:
+      required: true
