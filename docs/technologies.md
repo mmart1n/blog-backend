@@ -2,6 +2,8 @@
 
 One short entry per tool: what it does, what gap it fills next to the other tools, and where it is used. A tool gets its entry in the same PR that introduces it. Decisions with alternatives live in the ADRs in [`decisions/`](decisions/); this page only explains purpose.
 
+The last section, [Production patterns](#production-patterns), explains techniques rather than tools: the traps that fail silently or only under real traffic. A pattern can be written up before its code lands, and each one names the milestone PR that implements it.
+
 ## Language and runtime
 
 **Node.js 24**
@@ -116,3 +118,42 @@ One short entry per tool: what it does, what gap it fills next to the other tool
 **mkcert**
 - **What:** creates a local certificate authority and a `localhost` certificate that this machine trusts.
 - **Why:** session cookies need HTTPS (`Secure`, `__Host-`), so auth is tested locally the same way it runs in prod. `npm run certs`.
+
+## Production patterns
+
+**Errors as `problem+json` (RFC 9457)** (M4, errors PR)
+- **What:** a standard JSON shape for HTTP errors, sent with the content type `application/problem+json`:
+  ```json
+  {
+    "type": "https://example.com/errors/post-not-found",
+    "title": "Post not found",
+    "status": 404,
+    "detail": "No post with slug 'foo'.",
+    "code": "POST_NOT_FOUND"
+  }
+  ```
+  `type`, `title`, `status`, `detail` and `instance` come from the RFC. `code` is our own extension, and it is stable: the FE branches on `code`, never on the message text, because messages are translated (`Accept-Language`, EN and BG).
+- **The error middleware:** Express treats a middleware with four arguments `(err, req, res, next)` as an error handler. It is registered last, so every thrown error or `next(err)` ends up there. An `AppError` becomes its matching problem response. Anything unexpected becomes a generic `500 INTERNAL_ERROR`: the real error is logged on the server, and the client never sees a stack trace.
+- **Gap it fills:** without one place that builds errors, every route invents its own shape, the FE needs a special case per endpoint, and a forgotten `try/catch` leaks a stack trace (which tells an attacker file paths and library versions).
+
+**`Retry-After`** (M4, rate limiting PR)
+- **What:** a response header, sent with `429 Too Many Requests` (and `503 Service Unavailable`), saying how many seconds to wait before trying again: `Retry-After: 42`.
+- **Gap it fills:** without it, a client can only guess, and the usual guess is to retry straight away, which adds load exactly when the server is refusing it. With it, the FE can show a countdown or disable the button, and well-behaved clients wait. Our own retry code (`libs/resilience`) respects it too.
+
+**Node HTTP server timeouts** (M4, Node runtime PR)
+Three settings on Node's HTTP server decide how long a connection or a request may take. Each default is wrong for us in a different way.
+- **`keepAliveTimeout` (65s):** after a response, Node keeps the connection open for this long so the next request can reuse it. Node's default is only 5s. nginx keeps idle connections to the gateway for 60s (`keepalive` in [`docker/nginx/templates/upstreams.conf.template`](../docker/nginx/templates/upstreams.conf.template)). If Node closes first, nginx can send a request into a socket that is already closing, and the user gets a random `502` that never shows up in local testing, only under real traffic. The rule for any pooled connection: the server waits longer than the client, so the client always closes first. 65s is above 60s with a margin.
+- **`headersTimeout` (at or above `keepAliveTimeout`):** the longest a client may take to send its request headers. It defends against **Slowloris**, an attack that sends headers one byte at a time to hold sockets open until the server has none left. It is kept at or above `keepAliveTimeout` because older Node versions applied it to idle reused connections as well, and a smaller value brought the random `502` back. The runtime PR confirms whether Node 24 still needs this; keeping the order costs nothing either way.
+- **`requestTimeout`:** the longest a whole request may take, body included. It stops slow-body attacks (slow POST), where the headers arrive quickly and the body trickles in. Node refuses to start if it is smaller than `headersTimeout`, so the order is `requestTimeout ≥ headersTimeout ≥ keepAliveTimeout`.
+
+**Trusted client IP for rate limiting** (M4, edge security and rate limiting PRs)
+- **What:** the rate limiter counts requests per client IP, so it needs the real one. Behind nginx, the TCP peer is always nginx, and the real IP is in the `X-Forwarded-For` header. Express reads it according to its `trust proxy` setting.
+- **What goes wrong:**
+  - **`trust proxy` off:** every user shares nginx's IP, so they all share one counter. One busy user rate-limits everyone.
+  - **`trust proxy = true` (trust all):** Express takes the leftmost `X-Forwarded-For` entry, which the client wrote itself. An attacker sends a new fake IP with each request, gets a fresh limit every time, and can brute-force login without limit.
+- **The fix:** trust exactly the number of proxy hops we run, from config. Locally that is 1, because nginx overwrites the header with the real peer address. This is why rate limiting depends on the edge security PR. The hop count changes with the hosting choice at M14: a Cloudflare Tunnel or a CloudFront + ALB setup adds hops. A test sends a spoofed `X-Forwarded-For` and checks that the limit still applies.
+
+**Loading OpenTelemetry before the app** (M4, tracing PR)
+- **What:** OpenTelemetry's auto-instrumentation records a span for each request by patching `http` and `express` while they are being loaded.
+- **What goes wrong:** ES module imports are hoisted, so by the time any line of `main.ts` runs, Express is already loaded. Started from there, the SDK patches nothing, and there are silently no traces: no error, just an empty Jaeger.
+- **The fix:** `node --import ./instrumentation.ts main.ts`. `--import` runs the SDK, and the ESM loader hook it registers, before the app's own imports. Every way a service starts has to change: the `nx serve` target, the Dockerfile `CMD` and `scripts/dev.sh`. Because the failure is silent, a test asserts that a request produces a span.
