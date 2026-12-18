@@ -65,11 +65,13 @@ One short entry per tool: what it does, what gap it fills next to the other tool
 | Tool | Looks at | Finds | Misses |
 |---|---|---|---|
 | **CodeQL** | Our own source code | Injection patterns, XSS, unsafe data flow | Third-party packages, images |
-| **Dependabot** | `package.json`, GitHub Actions (later Docker images) | Outdated and vulnerable dependencies, and opens update PRs | OS packages inside images |
+| **Dependabot** | `package.json`, GitHub Actions, image references in Dockerfiles and `compose.yaml` | Outdated and vulnerable dependencies, and opens update PRs | What is inside an image |
+| **Trivy** | Built service images, Dockerfiles | Known CVEs in the image's OS and npm packages, secrets in layers, risky Dockerfile settings | Our own code logic |
 | **SonarQube Cloud** | Our own source code | Bugs, code smells, duplication, coverage, security hotspots | Dependencies, images |
 
 - **CodeQL:** GitHub's semantic code analysis. It follows data from input to dangerous calls, for example a request value reaching a query. Results appear in the repo's Security tab.
 - **Dependabot:** GitHub's dependency updater. Updates arrive as reviewed PRs against `development`, with Nx packages grouped because they must move together.
+- **Trivy:** open-source scanner from Aqua Security, the only tool here that looks inside the image a deploy would run. Dependabot and `npm audit` only read `package.json`, so a vulnerable `openssl` in the base image goes unnoticed by them, and CodeQL reads only our own code. CI builds each service image and fails on fixable HIGH or CRITICAL findings, and a weekly run catches CVEs published against unchanged images. Results go to the Security tab. It runs from its container image pinned by digest, not from its GitHub Action, after that action's tags were hijacked in March 2026. ADR 0004.
 - **SonarQube Cloud:** quality gate on the release PR into `main` (its Free plan covers only `main`). SonarQube for IDE (connected mode, `.vscode/settings.json`) shows the same rules in the editor before a push.
 - **Pinning by digest or commit SHA:** GitHub Actions are pinned to a commit SHA and Docker images to a `sha256` digest. A tag can be moved to different code, a hash cannot, so a compromised upstream cannot silently change what runs. Dependabot proposes the new hashes.
 
