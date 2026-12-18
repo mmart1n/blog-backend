@@ -1,0 +1,25 @@
+# Build-context filter for apps/gateway/Dockerfile only. BuildKit picks up a file named
+# `<Dockerfile name>.dockerignore` next to the Dockerfile, so each service keeps its own list.
+#
+# Allowlist: ignore everything, then allow only what the build needs. A blocklist would have to
+# remember every sensitive file; with an allowlist, `.env`, the local certificates, `.git` and
+# any file added later can never reach an image layer, where anyone who pulls the image could
+# read it.
+*
+
+!package.json
+!package-lock.json
+!tsconfig.base.json
+
+!libs/config/package.json
+!libs/config/tsconfig.json
+!libs/config/tsconfig.lib.json
+!libs/config/src/
+
+!apps/gateway/package.json
+!apps/gateway/tsconfig.json
+!apps/gateway/tsconfig.lib.json
+!apps/gateway/src/
+
+# Tests are not part of the image.
+**/*.spec.ts

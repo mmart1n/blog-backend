@@ -1,0 +1,151 @@
+# Local stack (ADR 0008), in two modes from this one file:
+# - dev mode: only the stores, emulators and proxy run here; the Node services run on the host
+#   with `nx serve` (`npm run dev`).
+# - prod-like mode: the same, plus every service from its production image (`app` profile).
+#
+#   npm run infra:up     start and wait until every service is healthy
+#   npm run infra:down   stop (both modes), keep the data
+#   npm run stack        prod-like mode: infra plus the services from their images (`app` profile)
+#
+# Wiping the Postgres data is deliberately not a script (see ADR 0008):
+#   docker compose down --volumes
+#
+# Rules for this file:
+# - Images are pinned as `tag@sha256:digest`. The tag is for humans; Docker uses only the
+#   digest, so a re-pushed tag (accident or registry compromise) can never change what runs.
+#   Dependabot proposes new digests as reviewed PRs (M3).
+# - Ports bind to 127.0.0.1 only. Without that, Docker publishes on every interface and the
+#   database would be reachable from the café Wi-Fi, bypassing the macOS firewall.
+# - Infra is added only when its milestone needs it (Mailpit M5/M11, OpenSearch M10).
+# - Every value comes from `.env` (copy `.env.example`). `${VAR:?}` makes compose stop with
+#   an error instead of silently starting a database with an empty password.
+name: blog
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      # From Postgres 18 the image keeps data in a per-major subfolder (PGDATA is
+      # /var/lib/postgresql/18/docker), so the volume is mounted at the parent. Mounting the old
+      # /var/lib/postgresql/data path would leave the real data in an anonymous volume, which
+      # the next `compose up` after a `down` does not reuse, so the data would seem to vanish.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # pg_isready answers "accepting connections" only once startup and init scripts are
+      # done, so `compose up --wait` never hands a half-started database to a migration.
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    # requirepass mirrors prod, where ElastiCache runs with AUTH, so REDIS_URL has the same
+    # shape (redis://:password@host:6379) in every environment. No volume: sessions and rate
+    # limit counters are disposable locally, and losing them only logs you out.
+    command:
+      [
+        'redis-server',
+        '--requirepass',
+        '${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}',
+      ]
+    environment:
+      # Lets the healthcheck authenticate without putting the password on its command line.
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  floci:
+    # Local AWS emulator (ADR 0003). The image ships its own healthcheck, which `--wait` uses.
+    # No Docker socket here: Floci would then control the host Docker. The opt-in socket
+    # override arrives with the Lambda in M8.
+    image: floci/floci:2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687
+    environment:
+      # The web console needs the Docker socket and is not wanted.
+      FLOCI_SERVICES_UI_ENABLED: 'false'
+    ports:
+      # Same port as the M1 spike (spikes/floci), so only one of the two can run at a time.
+      - '127.0.0.1:4566:4566'
+
+  proxy:
+    # Edge proxy (ADR 0009): one HTTPS origin, /api/* to the gateway, everything else to the
+    # Angular SSR server. Stands in for CloudFront + ALB on AWS. Needs `npm run certs` once.
+    # The unprivileged image runs as uid 101 and listens on 8443 instead of 443.
+    image: nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    environment:
+      # Dev mode defaults: the services run on the host (ADR 0008). Prod-like mode overrides
+      # these with compose service names.
+      GATEWAY_UPSTREAM: ${GATEWAY_UPSTREAM:-host.docker.internal:3000}
+      FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:-host.docker.internal:4200}
+      # Only these variables are substituted into templates/, never nginx's own $variables.
+      NGINX_ENVSUBST_FILTER: _UPSTREAM$
+    extra_hosts:
+      # Docker Desktop defines host.docker.internal itself. Linux Docker (CI, a Linux laptop)
+      # does not, and this line makes the name work there too.
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '127.0.0.1:443:8443'
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/templates:/etc/nginx/templates:ro
+      - ./docker/nginx/routes:/etc/nginx/routes:ro
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+    healthcheck:
+      # The certificate is for localhost, so the check skips verification on the loopback call.
+      test:
+        [
+          'CMD',
+          'wget',
+          '-q',
+          '--spider',
+          '--no-check-certificate',
+          'https://127.0.0.1:8443/_edge/health',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    # Prod-like mode only (ADR 0008): the gateway from its production image, the same image a
+    # deploy would run. The `app` profile keeps it out of a plain `docker compose up` (dev mode,
+    # where the gateway runs on the host). Start it with `npm run stack`.
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    image: blog-gateway:local
+    environment:
+      # Same variable names as dev mode and prod, only the values differ (parity rule).
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: '3000'
+    # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
+    # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).
+    healthcheck:
+      # Distroless has no shell, curl or wget, so Node itself makes the probe.
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    # Gives main.ts time for its own 10 s graceful shutdown before Docker sends SIGKILL.
+    stop_grace_period: 15s
+
+volumes:
+  postgres-data:

@@ -11,7 +11,14 @@ Every change reaches `development` and `main` through a pull request (ADR 0002),
 - `verify` fails a pull request when less than 80% of its changed lines are covered, using `diff-cover` on the Vitest `lcov` reports. This does not depend on SonarQube Cloud, so it also applies to fork PRs.
 - SonarQube Cloud runs inside `verify` on release PRs and pushes to `main`, and fails the job when the "Sonar way" quality gate fails. The Free plan cannot analyse pull requests into other branches.
 - CodeQL analyses the TypeScript code and the workflow files on pull requests, pushes and weekly. It is a committed workflow rather than GitHub's default setup, so the configuration is reviewable. Default setup must stay off.
-- Dependabot opens weekly update PRs for npm packages and pinned actions against `development`.
+- Dependabot opens weekly update PRs for npm packages and pinned actions against `development`. It also updates the pinned image digests in the service Dockerfiles (`docker`) and in `compose.yaml` (`docker-compose`).
+- **Container scanning with Trivy** (`.github/workflows/container.yml`), on pull requests, pushes and weekly:
+  - `trivy-image (<service>)` builds each service image and scans it for vulnerabilities and secrets. It fails on HIGH or CRITICAL findings that have a fix. Unfixed ones are reported, since nobody can act on them yet.
+  - `trivy-config` scans the Dockerfiles for risky settings and fails on HIGH or CRITICAL. Trivy does not check compose files.
+  - The weekly run matters because new CVEs are published against images whose code has not changed.
+  - Pushes and the weekly run upload SARIF to the Security tab, next to CodeQL. Pull requests only print the result, because fork and Dependabot PRs cannot write to the Security tab.
+  - Accepted findings go in `.trivyignore`, each with its reason.
+- **Trivy runs from its container image pinned by digest, not from `aquasecurity/trivy-action`.** In March 2026 attackers force-pushed most of that action's tags to a credential stealer and published a malicious Trivy release. The image reference lives in `.github/trivy/Dockerfile`, which nothing builds, so Dependabot can propose upgrades. That entry has a 7-day `cooldown`, longer than the malicious releases stayed public.
 - The `pr-title` job requires a Conventional Commit title, because the title becomes the squash commit message. It is a few lines of shell rather than a third-party action.
 - Workflows get read-only permissions at most, actions are pinned to commit SHAs, and `pull_request_target` is not used, so fork code never runs with secrets.
 - Release PRs (`development` to `main`) are merged with a merge commit. Squashing them would put a commit on `main` that `development` does not have, and the next release would list, and could conflict with, already released changes.
@@ -19,6 +26,6 @@ Every change reaches `development` and `main` through a pull request (ADR 0002),
 ## Consequences
 - Sonar findings show up at release time, not on the feature PR that introduced them.
 - Only files under a project's `src/` are measured, and `main.ts` files are excluded. A new project must use `vitest.shared.mts` to be covered by the gate.
-- `verify`, `pr-title` and the two CodeQL jobs become required status checks after their first run.
+- `verify`, `pr-title`, the two CodeQL jobs, `trivy-image (gateway)` and `trivy-config` become required status checks after their first run. Each new service image adds its `trivy-image` check.
 - The single ruleset from ADR 0002 is split in two: `development` allows squash merges only, `main` allows merge commits only.
 - `dependabot.yml` is read from `main`, so changes to it apply only after a release.

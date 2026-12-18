@@ -12,7 +12,13 @@
     "test:affected": "nx affected -t test",
     "coverage": "nx run-many -t test --coverage",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "infra:up": "sh scripts/preflight.sh && docker compose up -d --wait",
+    "infra:down": "docker compose --profile '*' down",
+    "certs": "sh scripts/dev-certs.sh",
+    "dev": "sh scripts/dev.sh",
+    "image:gateway": "docker build -f apps/gateway/Dockerfile -t blog-gateway:local .",
+    "stack": "sh scripts/stack.sh"
   },
   "workspaces": [
     "apps/*",

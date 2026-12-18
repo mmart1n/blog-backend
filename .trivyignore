@@ -1,0 +1,7 @@
+# Findings accepted on purpose. Every entry names its reason, so a reviewer can re-check it.
+
+# DS-0026 "Add HEALTHCHECK instruction in your Dockerfile" (LOW).
+# Kubernetes ignores the Dockerfile HEALTHCHECK and calls its own probes, and compose defines
+# its own healthcheck against /health/ready. A HEALTHCHECK in the image would be a second,
+# unused definition to keep in sync (ADR 0010).
+DS-0026
