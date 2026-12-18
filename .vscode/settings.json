@@ -1,0 +1,6 @@
+{
+  "sonarlint.connectedMode.project": {
+    "connectionId": "mmart1n",
+    "projectKey": "mmart1n_blog-backend"
+  }
+}
