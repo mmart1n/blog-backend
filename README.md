@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy and a one-command start. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy and a one-command start. See [docs/plan.md](docs/plan.md) for the decisions and milestones, [docs/technologies.md](docs/technologies.md) for why each tool is used, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)

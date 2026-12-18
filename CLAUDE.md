@@ -111,6 +111,7 @@ M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + H
 - Do not commit unless asked.
 - Never add a dependency, service, queue or AWS resource outside the current milestone without asking. Budget is tight, so state the cost of anything that adds an AWS resource.
 - Keep this file and the Commands section current in the same PR that changes them.
+- A PR that introduces a technology also adds its entry to `docs/technologies.md`: what it does, the gap it fills next to the other tools, and where it is used.
 - Run lint and affected tests before saying work is done. Report failures as they are.
 - Do not delete or overwrite files, volumes or migrations without showing the target first.
 - Prefer the simplest thing that is still production-grade, and say so when something is over-engineered.
