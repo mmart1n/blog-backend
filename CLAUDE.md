@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004).
+Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010).
 
 ## Product scope (do not expand without asking)
 The goal is to show each production technology once, with the bare minimum of features (ADR 0005).
