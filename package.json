@@ -13,8 +13,9 @@
     "coverage": "nx run-many -t test --coverage",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "infra:up": "docker compose up -d --wait",
-    "infra:down": "docker compose down"
+    "infra:up": "sh scripts/preflight.sh && docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "certs": "sh scripts/dev-certs.sh"
   },
   "workspaces": [
     "apps/*",

@@ -163,3 +163,6 @@ vitest.config.*.timestamp*
 .vitest
 out-tsc
 test-output
+
+# Local HTTPS certificate for the edge proxy (npm run certs)
+docker/nginx/certs/

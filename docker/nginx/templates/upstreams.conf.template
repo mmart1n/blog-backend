@@ -1,0 +1,20 @@
+# Where the two upstreams live. At container start the nginx image runs envsubst on this file
+# and writes /etc/nginx/conf.d/upstreams.conf. NGINX_ENVSUBST_FILTER limits it to *_UPSTREAM
+# variables, so nginx's own $variables are never touched.
+#
+# The values depend on the start mode (ADR 0008), set in compose:
+#   dev mode        host.docker.internal:3000 / :4200  (services run on the host)
+#   prod-like mode  gateway:3000 / frontend:4000         (services run in compose)
+
+upstream gateway {
+  server ${GATEWAY_UPSTREAM};
+  # Keeps up to 16 idle connections open to the gateway, instead of a new TCP connection per
+  # request. The gateway's keepAliveTimeout must stay above nginx's (60s), or nginx can reuse
+  # a socket the gateway is closing and the client gets a random 502 (M4).
+  keepalive 16;
+}
+
+upstream frontend {
+  server ${FRONTEND_UPSTREAM};
+  keepalive 16;
+}

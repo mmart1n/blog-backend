@@ -89,7 +89,8 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `TBD (M3)`
-- Start / stop local infra (Postgres, Redis, Floci): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`). Wipe data: `docker compose down --volumes`
+- Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`). Wipe data: `docker compose down --volumes`
+- Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run gateway on save (before M3): `npx nx serve gateway` (Node 24 native TypeScript, loads `.env` if present)
 - Test affected / all: `npm run test:affected` / `npm test`
 - Lint: `npm run lint` (format check: `npm run format:check`)
