@@ -31,7 +31,7 @@
     "@nx/vitest": "^24.1.1",
     "@swc/helpers": "~0.5.18",
     "@types/express": "^5.0.6",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.39.5",
