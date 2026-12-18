@@ -23,6 +23,14 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@nx/*'
         update-types: ['version-update:semver-major']
+      # ESLint majors must be supported by Nx's ESLint plugin first (ESLint 10 broke it, #39).
+      # ESLint moves together with Nx through "nx migrate".
+      - dependency-name: eslint
+        update-types: ['version-update:semver-major']
+      # The types must match the Node runtime (Node 24 LTS). Newer types would let code compile
+      # against APIs that do not exist at runtime. They move with the Node LTS upgrade below.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
@@ -47,6 +55,14 @@ updates:
     groups:
       base-images:
         patterns: ['*']
+    ignore:
+      # Stay on the Node LTS line. Odd majors (25, 27) never become LTS, and moving to the next
+      # LTS is one deliberate PR that changes .nvmrc, the build image, the distroless tag
+      # (nodejs24-...), @types/node and package.json engines together. Patch and minor updates
+      # and new digests of node:24 still arrive. The distroless image carries its Node version
+      # in the image name, so Dependabot cannot jump it to another major anyway.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
 
   # Images of the local stack in compose.yaml (Postgres, Redis, Floci, nginx).
   - package-ecosystem: docker-compose
