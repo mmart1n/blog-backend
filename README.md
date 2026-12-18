@@ -5,7 +5,7 @@ Backend Nx monorepo for a demo blog, built to show production-grade engineering 
 The Angular frontend and the Terraform infrastructure live in separate repositories.
 
 ## Status
-M1 in progress: Nx skeleton, `libs/config` and the gateway skeleton. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
+M3 in progress: local infrastructure in compose (Postgres, Redis, Floci), an nginx HTTPS edge proxy and a one-command start. See [docs/plan.md](docs/plan.md) for the decisions and milestones, and [CLAUDE.md](CLAUDE.md) for architecture and working rules.
 
 ## Requirements
 - Node.js 24 (`nvm use`)
@@ -25,11 +25,18 @@ npm run coverage
 ```
 
 ### Run locally
+First time on a machine:
 ```sh
-cp .env.example .env   # compose needs it
-npm run certs          # once: local HTTPS certificate for https://localhost
-npm run infra:up       # Postgres, Redis, Floci and the HTTPS proxy, waits until healthy
-npx nx serve gateway   # restarts on save
-curl https://localhost/api/v1/health
-npm run infra:down     # stop, keep the data
+brew install mkcert && mkcert -install   # local certificate authority, asks for your password
+cp .env.example .env
+npm run certs                            # HTTPS certificate for https://localhost
 ```
+
+Every day:
+```sh
+npm run dev            # infra (Postgres, Redis, Floci, HTTPS proxy) + all services, restart on save
+curl https://localhost/api/v1/health
+# Ctrl+C stops the services; the infra keeps running for a fast restart
+npm run infra:down     # done for the day: stop the infra, keep the data
+```
+`npm run infra:up` starts only the infra, for example to run one service with `npx nx serve <name>`. See [ADR 0008](docs/decisions/0008-local-dev-environment.md) and [ADR 0009](docs/decisions/0009-edge-proxy.md).
