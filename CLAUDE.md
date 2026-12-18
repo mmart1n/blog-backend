@@ -5,67 +5,73 @@ Backend Nx monorepo for a public demo blog. It exists to show production-grade p
 Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004).
 
 ## Product scope (do not expand without asking)
-- Admin creates/edits/deletes posts, each with exactly one cover image.
-- Registered users read posts and write comments. Anonymous users read only.
-- Search over posts. Live comment notifications over WebSockets.
+The goal is to show each production technology once, with the bare minimum of features (ADR 0005).
+- Admin creates/edits/deletes posts (HTML from a rich-text editor), each with exactly one cover image.
+- Registered users read posts and write comments; they edit and delete their own, and the admin deletes any. Comments pass a word-list moderation check. Anonymous users read only.
+- Users can change or reset their password, log out everywhere and delete their account (their comments stay, shown as "Deleted user").
+- Search over posts. Live comment notifications over WebSockets. Scheduled jobs purge unconfirmed accounts and old outbox rows.
 - Posts and comments can be translated on demand into any language, cached in the DB. UI languages: EN and BG.
+- The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
-TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (comments, translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL.
+TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
 
 ## Architecture
-Services (Express), each in `apps/<name>`:
+Services (Express), each in `apps/<name>` (ADR 0005):
 
 | Service       | Responsibility                                          | Store                    |
 |---------------|---------------------------------------------------------|--------------------------|
-| gateway       | single REST entry, auth/session, CSRF, routing, Swagger | Redis (sessions, rate limit, cache) |
-| posts         | posts CRUD, slugs, SEO block, cover image presign       | PostgreSQL (Prisma)      |
-| users         | profiles, role lookup (gRPC server)                     | PostgreSQL (Prisma)      |
-| comments      | comments CRUD, cursor pagination                        | DynamoDB                 |
-| translation   | on-demand translation + cache (LibreTranslate adapter)  | DynamoDB                 |
-| search        | query API, index management                             | OpenSearch               |
+| gateway       | single REST entry, auth/session, CSRF, rate limits, routing, Swagger | Redis (sessions, rate limits, cache) |
+| users         | profiles, `locale`, batch name lookup, account deletion (gRPC server) | PostgreSQL (Prisma)      |
+| blog          | posts, slugs, SEO, cover presign, comments, search queries, translations (gRPC server) | PostgreSQL (Prisma), DynamoDB (translations), OpenSearch (read) |
 | notifications | WebSocket fan-out of comment events                     | Redis pub/sub            |
+| worker        | SQS consumers (search indexing, email, Cognito user deletion), scheduled jobs with a Redis lock | OpenSearch (write) |
 
-Lambdas, in `apps/lambda-*`: `image-processor` (S3 upload to WebP variants), `search-indexer` (SQS to OpenSearch), `email-sender` (SQS to SES).
+Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
 Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `testing` (Testcontainers helpers).
 
 Communication rules:
-- Client to gateway: REST only, under `/v1`.
-- Service to service, sync: gRPC. Every outbound call has a timeout, retry policy and circuit breaker.
-- Service to service, async: events on SNS/SQS with schemas in `libs/contracts`. Consumers are idempotent, queues have DLQs. Publishing from a DB write goes through a transactional outbox.
+- Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
+- Service to service, sync: gRPC (gateway to `users` and `blog`, `blog` to `users`). Every outbound call has a timeout, retry policy and circuit breaker. The gateway forwards the access token in gRPC metadata, and services verify it against the Cognito JWKS.
+- Service to service, async: events on SNS/SQS with schemas in `libs/contracts`, envelope `{id, type, version, occurredAt, correlationId, data}`. Consumers are idempotent (dedupe by `id`) and ignore unknown fields; queues have DLQs. Publishing from a DB write goes through a transactional outbox.
+- IDs are UUIDv7 everywhere.
 - Server to client push: WebSocket, notifications service only.
 - A service never reads another service's database.
 
-Parity: the same containers and env var names run locally and in prod; only endpoints and secrets differ. For now everything runs locally. Prod target is AWS on EKS (ephemeral, via Terraform, deferred). Two AWS environments only: `dev` and `prod`.
+Parity: the same containers and env var names run locally and in prod; only endpoints and secrets differ. For now everything runs locally, with no cloud spend. Where the demo is hosted is decided at the start of M14; the public base URL is an env var until then. AWS stays the deploy-ready target (via Terraform, deferred). Two AWS environments only: `dev` and `prod`.
 
 ## API conventions (the FE relies on these)
 - Errors are RFC 9457 `problem+json` with stable error codes.
 - Posts use page pagination: `{data, meta:{page,pageSize,totalItems,totalPages}}`. Comments use opaque cursors: `{data, meta:{nextCursor,hasMore}}`.
-- Post responses include `slug` and an `seo` block (title, description, canonicalUrl, ogImage, locale, alternates). There is a sitemap data endpoint.
-- Translations: `GET /v1/posts/{id}/translations/{lang}` and the same for comments. Cache key includes a hash of the source text.
-- `Accept-Language` (en, bg) localizes errors and emails.
+- Post responses include `slug` and an `seo` block (title, description, canonicalUrl, ogImage, locale, alternates). There is a sitemap data endpoint. Old slugs resolve to the current one so the SSR server can 301 (relative path only).
+- Comments carry `editedAt` and `author` (`null` when the account was deleted).
+- Translations: `GET /api/v1/posts/{id}/translations/{lang}` and the same for comments. Cache key includes a hash of the source text. Anyone reads cached translations; only logged-in users trigger new ones.
+- `Accept-Language` (en, bg; anything else falls back to en) localizes errors. Emails use the `locale` stored on the profile.
 - `openapi.json` is generated from the zod schemas and published as a CI artifact. Swagger UI is on locally and in dev only, never in prod. `npm run token:admin` / `token:user` print a Cognito JWT for its Authorize button.
 
 ## Auth
 - Gateway talks to Cognito server-side. Tokens stay in a Redis session and never reach the browser.
-- Two cookies: HttpOnly `sid` (opaque session id) and readable `csrf` (random value, also sent as `X-CSRF-Token` on writes).
+- Two cookies: HttpOnly `__Host-sid` (opaque session id) and readable `__Host-csrf` (random value, also sent as `X-CSRF-Token` on writes). Both are re-issued with new values on login.
 - Valid only if both cookies exist and match the session. If either is missing or mismatched, clear both and return `401 AUTH_SESSION_INVALIDATED`. This also makes offline logout work: the FE deletes `csrf`, and the next request kills the session.
-- Idle TTL is 24h, sliding. Any authenticated request or `POST /v1/auth/heartbeat` resets it and re-issues both cookies. Absolute cap is 365 days (Cognito refresh token validity), so a daily visitor stays logged in well past 6 months.
+- Idle TTL is 24h, sliding. Any authenticated request or `POST /api/v1/auth/heartbeat` resets it and re-issues both cookies. Absolute cap is 365 days (Cognito refresh token validity), so a daily visitor stays logged in well past 6 months.
 - WebSocket handshake uses the same cookies and checks `Origin`.
-- Roles: `admin`, `user`, anonymous. Enforce at the gateway and re-check in the owning service.
+- Roles: `admin`, `user`, anonymous. Enforce at the gateway and re-check in the owning service, including ownership (only the author edits a comment).
+- The session store keeps a set of session ids per user, for log out everywhere, password change and account deletion. Deleting an account needs the password again.
 
 ## Security rules
-CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, never fetch a user-supplied URL. SQLi: Prisma only, no raw unsafe queries (ESLint rule). XSS: sanitize output. Uploads: size and magic-byte checks. `helmet`, strict CORS with credentials, Redis rate limiting. The BE sets no cookies beyond the two auth cookies (both strictly necessary, so no consent needed). Secrets never in the repo: `.env.example` is committed, `.env` is not. The repo is public, so assume everything committed is world-readable.
+The full policy, with rate limits and the milestone for each rule, is ADR 0006. In short: CSRF via the cookie scheme plus an `Origin` check on every write, login included. SSRF: outbound calls only to allowlisted hosts, never fetch a user-supplied URL. SQLi: Prisma only, no raw unsafe queries (ESLint rule). XSS: post HTML and translated output sanitized with an allowlist, comments plain text. Strict zod schemas reject unknown fields. Uploads: presigned POST size limit, magic bytes, pixel limit, metadata stripped. `helmet`, Redis rate limiting keyed by a correctly trusted client IP. Logs and Sentry redact secrets. The BE sets no cookies beyond the two auth cookies (both strictly necessary, so no consent needed). Secrets never in the repo: `.env.example` is committed, `.env` is not. The repo is public, so assume everything committed is world-readable.
 
 ## Branching and CI
 - Long-lived: `main` (prod) and `development` (dev). Never commit to either directly.
 - Work on `feature/*`, `fix/*`, `chore/*`, branched from `development`.
+- Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
+- Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
 - PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL.
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
-- Conventional Commits. Squash-merge feature PRs. Release PRs use a merge commit (ADR 0004).
+- Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
@@ -75,7 +81,10 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 - Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).
 - Validate every external input with zod at the edge.
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
-- Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`.
+- Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
+- Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.
+- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors, using the shared helpers from M4.
+- Comment generously: the owner is learning from this code. Explain why the code does what it does, name the pattern or attack it handles (for example "transactional outbox", "login CSRF"), and note what would go wrong without it. Don't narrate what each line obviously does. Tests also say in a comment what behaviour they protect.
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 
 ## Commands (fill in as milestones land)
@@ -85,12 +94,13 @@ CSRF via the cookie scheme. SSRF: outbound calls only to allowlisted hosts, neve
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
+- Seed demo data: `TBD (M7)`
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
 - Build image for one service: `TBD`
 
 ## Milestones
-M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 posts, M7 users and gRPC, M8 cover image + CDN, M9 comments, M10 outbox + search, M11 email, M12 translation, M13 WebSockets, M14 hardening, M15 Kubernetes on `kind`, M16 deploy (deferred). Add infra to compose only when its milestone needs it.
+M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.
 
 ## How Claude should work here
 - Plan first for anything beyond one file. Wait for approval on structural changes.

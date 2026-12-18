@@ -2,7 +2,7 @@ import request from 'supertest';
 import { createApp } from './app.ts';
 
 describe('gateway app', () => {
-  it.each(['/health/live', '/health/ready', '/v1/health'])(
+  it.each(['/health/live', '/health/ready', '/api/v1/health'])(
     'GET %s returns 200 ok',
     async (path) => {
       const res = await request(createApp()).get(path);
@@ -19,7 +19,7 @@ describe('gateway app', () => {
         },
       ],
     });
-    for (const path of ['/health/ready', '/v1/health']) {
+    for (const path of ['/health/ready', '/api/v1/health']) {
       const res = await request(app).get(path);
       expect(res.status).toBe(503);
       expect(res.body).toEqual({ status: 'unavailable' });
@@ -36,6 +36,11 @@ describe('gateway app', () => {
     });
     const res = await request(app).get('/health/live');
     expect(res.status).toBe(200);
+  });
+
+  it('serves the public API only under /api/v1', async () => {
+    const res = await request(createApp()).get('/v1/health');
+    expect(res.status).toBe(404);
   });
 
   it('returns 404 for unknown routes and hides the framework', async () => {

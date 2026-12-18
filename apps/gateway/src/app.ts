@@ -13,7 +13,7 @@ export function createApp(options: AppOptions = {}): Express {
 
   const checks = options.readinessChecks ?? [];
   app.use('/health', probeRoutes(checks));
-  app.use('/v1/health', publicHealthRoutes(checks));
+  app.use('/api/v1/health', publicHealthRoutes(checks));
 
   return app;
 }
