@@ -119,6 +119,32 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** creates a local certificate authority and a `localhost` certificate that this machine trusts.
 - **Why:** session cookies need HTTPS (`Secure`, `__Host-`), so auth is tested locally the same way it runs in prod. `npm run certs`.
 
+## Observability
+
+**pino**
+- **What:** the logger. It turns `logger.info({ postId }, 'post created')` into one JSON line, with levels (`info`, `warn`, `error`, ...), redaction of secrets, extra fields on every line (`service`, `hostname`, `correlationId`) and a choice of where lines go (stdout, or pretty output locally).
+- **Gap it fills:** `console.log` writes free text with no level, no request context and no protection against secrets. Free text cannot be searched by field (`service = gateway AND level = error`), and a password passed to it is printed as is. pino writes JSON that log systems can search, and is one of the fastest Node loggers, so logging does not slow down requests.
+- **Where:** `libs/observability`, `logging/logger.ts` (`createLogger()`). Every service creates one logger at startup and passes it to whatever needs it. Secrets are hidden in two layers (a deep scrubber and `redact` paths), explained in the comments there.
+
+**pino-http**
+- **What:** Express middleware built on top of pino that writes one line per HTTP request, by itself, when the response has been sent: method, URL, status code and how long it took.
+- **Gap it fills:** without it, every route would have to log its own request, and some would forget. It also picks the level from the status (`error` for 5xx, `warn` for 4xx), so problems stand out.
+- **Where:** `libs/observability`, `logging/request-logger.ts` (`requestLogger(logger)`), registered once in each HTTP service, right after the correlation middleware.
+
+**pino and pino-http side by side**
+
+|                     | pino                                                                                                        | pino-http                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| What it is          | The logger: turns `logger.info(...)` into a JSON line, with levels, redaction, `mixin` and destinations       | A middleware built on top of pino                                        |
+| When it writes      | Only when your code calls it                                                                                | By itself, once per request, when the response is sent                  |
+| What it knows       | Nothing about HTTP                                                                                          | Requests and responses: method, URL, status, duration, errors            |
+| Who uses it         | Every file that wants to log something (services, repositories, startup, shutdown)                          | Registered once in the gateway's middleware chain                        |
+| Where it lives here | `logging/logger.ts`, `createLogger()`                                                                       | `logging/request-logger.ts`, `requestLogger(logger)`                     |
+
+- **How they fit together:** pino-http has no logger of its own. It is handed ours (`requestLogger(logger)`) and writes through it, so its line gets the same redaction, `service`, `hostname` and `correlationId` as every other line. pino-http adds only the HTTP part: the moment to write (response finished), the duration (`responseTime`), the level by status, and `req.id`.
+- **An analogy:** pino is the pen. pino-http is the receptionist who writes one entry in the visitor book for every visitor, using that same pen.
+- **A pino-http feature we do not use:** it also puts a logger on every request, `req.log`. We do not rely on it. Services get the logger passed in, and the correlation id comes from the async context, so code deep in a service never needs `req`.
+
 ## Production patterns
 
 **Errors as `problem+json` (RFC 9457)** (M4, errors PR)
