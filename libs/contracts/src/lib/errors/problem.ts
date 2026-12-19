@@ -7,7 +7,7 @@ import { errorCodeSchema } from './error-code.ts';
  * FE handles errors in one place instead of one special case per endpoint.
  *
  *   {
- *     "type": "https://github.com/…/docs/errors.md#route-not-found",
+ *     "type": "https://github.com/…/docs/errors.md#route_not_found",
  *     "title": "Route not found",
  *     "status": 404,
  *     "detail": "No route for GET /nope.",

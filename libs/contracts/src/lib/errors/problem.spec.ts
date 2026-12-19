@@ -2,7 +2,7 @@ import { ERROR_DOCS_URL, problemDetailsSchema } from './problem.ts';
 
 // The smallest valid problem response: only the fields every error must have.
 const requiredFieldsOnly = {
-  type: `${ERROR_DOCS_URL}#route-not-found`,
+  type: `${ERROR_DOCS_URL}#route_not_found`,
   title: 'Route not found',
   status: 404,
   code: 'ROUTE_NOT_FOUND',

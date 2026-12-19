@@ -162,16 +162,18 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** a standard JSON shape for HTTP errors, sent with the content type `application/problem+json`:
   ```json
   {
-    "type": "https://example.com/errors/post-not-found",
+    "type": "https://github.com/mmart1n/blog-backend/blob/main/docs/errors.md#post_not_found",
     "title": "Post not found",
     "status": 404,
     "detail": "No post with slug 'foo'.",
-    "code": "POST_NOT_FOUND"
+    "code": "POST_NOT_FOUND",
+    "instance": "urn:uuid:0199a8f2-7c41-7e3a-9b1d-4f6e2a8c5d10"
   }
   ```
-  `type`, `title`, `status`, `detail` and `instance` come from the RFC. `code` is our own extension, and it is stable: the FE branches on `code`, never on the message text, because messages are translated (`Accept-Language`, EN and BG).
+  `type`, `title`, `status`, `detail` and `instance` come from the RFC. `code` is our own extension, and it is stable: the FE branches on `code`, never on the message text, because messages are translated (`Accept-Language`, EN and BG). `type` links to the code's section in [errors.md](errors.md), and `instance` is the request's correlation id, so a reported error leads straight to its log lines (ADR 0012).
 - **The error middleware:** Express treats a middleware with four arguments `(err, req, res, next)` as an error handler. It is registered last, so every thrown error or `next(err)` ends up there. An `AppError` becomes its matching problem response. Anything unexpected becomes a generic `500 INTERNAL_ERROR`: the real error is logged on the server, and the client never sees a stack trace.
 - **Gap it fills:** without one place that builds errors, every route invents its own shape, the FE needs a special case per endpoint, and a forgotten `try/catch` leaks a stack trace (which tells an attacker file paths and library versions).
+- **Where:** codes and the zod schema in `libs/contracts` (`errors/`); `AppError`, `errorHandler()` and `notFoundHandler()` in `libs/http`, registered last in each HTTP service.
 
 **`Retry-After`** (M4, rate limiting PR)
 - **What:** a response header, sent with `429 Too Many Requests` (and `503 Service Unavailable`), saying how many seconds to wait before trying again: `Retry-After: 42`.

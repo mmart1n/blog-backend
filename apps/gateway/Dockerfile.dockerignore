@@ -16,6 +16,16 @@
 !libs/config/tsconfig.lib.json
 !libs/config/src/
 
+!libs/contracts/package.json
+!libs/contracts/tsconfig.json
+!libs/contracts/tsconfig.lib.json
+!libs/contracts/src/
+
+!libs/http/package.json
+!libs/http/tsconfig.json
+!libs/http/tsconfig.lib.json
+!libs/http/src/
+
 !libs/observability/package.json
 !libs/observability/tsconfig.json
 !libs/observability/tsconfig.lib.json

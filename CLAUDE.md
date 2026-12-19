@@ -29,7 +29,7 @@ Services (Express), each in `apps/<name>` (ADR 0005):
 
 Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
-Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `testing` (Testcontainers helpers).
+Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler), `testing` (Testcontainers helpers).
 
 Communication rules:
 - Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
@@ -42,7 +42,7 @@ Communication rules:
 Parity: the same containers and env var names run locally and in prod; only endpoints and secrets differ. For now everything runs locally, with no cloud spend. Where the demo is hosted is decided at the start of M14; the public base URL is an env var until then. AWS stays the deploy-ready target (via Terraform, deferred). Two AWS environments only: `dev` and `prod`.
 
 ## API conventions (the FE relies on these)
-- Errors are RFC 9457 `problem+json` with stable error codes.
+- Errors are RFC 9457 `problem+json` with stable error codes (ADR 0012, codes listed in `docs/errors.md`).
 - Posts use page pagination: `{data, meta:{page,pageSize,totalItems,totalPages}}`. Comments use opaque cursors: `{data, meta:{nextCursor,hasMore}}`.
 - Post responses include `slug` and an `seo` block (title, description, canonicalUrl, ogImage, locale, alternates). There is a sitemap data endpoint. Old slugs resolve to the current one so the SSR server can 301 (relative path only).
 - Comments carry `editedAt` and `author` (`null` when the account was deleted).

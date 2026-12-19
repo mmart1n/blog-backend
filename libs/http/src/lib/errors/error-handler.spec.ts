@@ -117,14 +117,14 @@ describe('errorHandler', () => {
       });
     });
 
-    // `type` must point at the GitHub anchor of the code's heading in docs/errors.md:
-    // lowercase, with `_` turned into `-`.
+    // `type` must point at the GitHub anchor of the code's heading in docs/errors.md. GitHub
+    // lowercases a heading and keeps the underscores, so `## INTERNAL_ERROR` is `#internal_error`.
     it("links type to the code's section in docs/errors.md", async () => {
       const { app } = buildApp();
 
       const response = await request(app).get('/plain-error');
 
-      expect(response.body.type).toBe(`${ERROR_DOCS_URL}#internal-error`);
+      expect(response.body.type).toBe(`${ERROR_DOCS_URL}#internal_error`);
     });
 
     // `instance` lets a user report one exact failure: it is the same id as the X-Request-Id

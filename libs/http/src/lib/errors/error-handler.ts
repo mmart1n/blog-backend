@@ -26,8 +26,9 @@ const TITLES: Record<ErrorCode, string> = {
  * Turns an `AppError` into the RFC 9457 body the client receives.
  *
  * - `type` links to the code's section in `docs/errors.md`: `ROUTE_NOT_FOUND` becomes
- *   `.../errors.md#route-not-found`, the anchor GitHub generates for a `## ROUTE_NOT_FOUND`
- *   heading. A developer who gets the error can open the link and read what it means.
+ *   `.../errors.md#route_not_found`. GitHub builds a heading's anchor by lowercasing it and
+ *   keeping letters, digits, `-` and `_`, so a `## ROUTE_NOT_FOUND` heading gets exactly that
+ *   anchor. A developer who gets the error can open the link and read what it means.
  * - `instance` identifies this one occurrence. We use the correlation id, so a user who reports
  *   "I got an error, instance urn:uuid:0199..." gives us exactly the id to search the logs for.
  *   `urn:uuid:` makes it a valid URI, which RFC 9457 asks for.
@@ -35,9 +36,9 @@ const TITLES: Record<ErrorCode, string> = {
 function toProblem(error: AppError): ProblemDetails {
   // `toLowerCase`, not `toLocaleLowerCase`: the locale version follows the server's language
   // settings. On a machine set to Turkish, "I" lowercases to a dotless "ı", so `INTERNAL_ERROR`
-  // would become `ınternal-error` and the link would break. Ids and anchors are not human text,
+  // would become `ınternal_error` and the link would break. Ids and anchors are not human text,
   // so they must not depend on the locale.
-  const anchor = error.code.toLowerCase().replaceAll('_', '-');
+  const anchor = error.code.toLowerCase();
   const correlationId = getCorrelationId();
 
   return {
