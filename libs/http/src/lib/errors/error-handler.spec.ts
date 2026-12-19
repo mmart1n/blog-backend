@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type ErrorRequestHandler } from 'express';
 import request from 'supertest';
 import {
   ERROR_DOCS_URL,
@@ -18,6 +18,8 @@ interface ErrorLogLine {
 interface BuildAppOptions {
   /** `false` builds an app without the correlation middleware, so no request has an id. */
   withCorrelation?: boolean;
+  /** Registered after `errorHandler()`, to see what it passes on with `next(err)`. */
+  afterErrorHandler?: ErrorRequestHandler;
 }
 
 /**
@@ -27,7 +29,10 @@ interface BuildAppOptions {
  *
  * A new app (and a new captured logger) per test, so log lines never leak between tests.
  */
-function buildApp({ withCorrelation = true }: BuildAppOptions = {}) {
+function buildApp({
+  withCorrelation = true,
+  afterErrorHandler,
+}: BuildAppOptions = {}) {
   const captured = captureLogger();
   const app = express();
 
@@ -63,6 +68,9 @@ function buildApp({ withCorrelation = true }: BuildAppOptions = {}) {
 
   app.use(notFoundHandler());
   app.use(errorHandler());
+  if (afterErrorHandler) {
+    app.use(afterErrorHandler);
+  }
 
   return { app, captured };
 }
@@ -85,12 +93,6 @@ describe('notFoundHandler', () => {
 });
 
 describe('errorHandler', () => {
-  // Restores every spy after each test, even one whose assertions failed halfway. A spy left in
-  // place would keep `console.error` silent for every later test in this file.
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   describe('the response body', () => {
     // The FE and API clients detect an error body by this content type (RFC 9457). Protects the
     // `.type()` before `.json()` order: the other way round, it would be plain application/json.
@@ -218,19 +220,30 @@ describe('errorHandler', () => {
   });
 
   // Once headers are sent, a second status and body cannot be sent: trying would throw
-  // ERR_HTTP_HEADERS_SENT. The handler passes the error on, and Express's default handler cuts
-  // the connection, so the client sees an incomplete response instead of a wrong "success".
-  it('hands the error to Express when the response has already started', async () => {
-    // Express's default handler prints the error to stderr. The spy keeps the test output clean
-    // and proves the error really was handed on to Express.
-    const consoleError = vi
-      .spyOn(console, 'error')
-      .mockImplementation(() => undefined);
-    const { app } = buildApp();
+  // ERR_HTTP_HEADERS_SENT. The handler must pass the error on with `next(err)`; in production,
+  // Express's default handler then cuts the connection, so the client sees an incomplete response
+  // instead of a wrong "success".
+  //
+  // The test registers one more error handler after ours: it receives exactly what ours passed
+  // on. (An earlier version spied on `console.error`, which Express's default handler calls.
+  // But Express skips that call when NODE_ENV is `test`, so the test passed locally, where Nx
+  // loads NODE_ENV=development from `.env`, and failed in CI.)
+  it('passes the error on when the response has already started', async () => {
+    const handedOn: unknown[] = [];
+    const { app } = buildApp({
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Express needs all 4 parameters to treat this as an error handler
+      afterErrorHandler: (err, _req, res, _next) => {
+        handedOn.push(err);
+        res.end();
+      },
+    });
 
-    await expect(request(app).get('/partial')).rejects.toThrow();
-    expect(consoleError).toHaveBeenCalledWith(
+    const response = await request(app).get('/partial');
+
+    // The body is what the route wrote before failing; our handler added nothing to it.
+    expect(response.text).toBe('partial');
+    expect(handedOn).toEqual([
       expect.objectContaining({ message: 'stream failed' }),
-    );
+    ]);
   });
 });
