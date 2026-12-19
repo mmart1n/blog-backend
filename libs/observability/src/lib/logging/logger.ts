@@ -4,6 +4,11 @@ import type { DestinationStream, LevelWithSilent, Logger } from 'pino';
 import { CENSOR, SECRET_FIELDS, scrubSecrets } from '../redaction/scrub.ts';
 import { getCorrelationId } from '../correlation/correlation.ts';
 
+// Re-exported so services can type a logger parameter (`logger: Logger`) by importing from
+// `@blog/observability` alone. Without it, each service would need `pino` as its own dependency
+// only for this type, and would be tied to the logging library this package happens to use.
+export type { Logger } from 'pino';
+
 export interface LoggerOptions {
   /**
    * The name of the service, for example `gateway`. It is written on every line. In production the
