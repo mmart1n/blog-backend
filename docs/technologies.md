@@ -119,6 +119,32 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** creates a local certificate authority and a `localhost` certificate that this machine trusts.
 - **Why:** session cookies need HTTPS (`Secure`, `__Host-`), so auth is tested locally the same way it runs in prod. `npm run certs`.
 
+## Observability
+
+**pino**
+- **What:** the logger. It turns `logger.info({ postId }, 'post created')` into one JSON line, with levels (`info`, `warn`, `error`, ...), redaction of secrets, extra fields on every line (`service`, `hostname`, `correlationId`) and a choice of where lines go (stdout, or pretty output locally).
+- **Gap it fills:** `console.log` writes free text with no level, no request context and no protection against secrets. Free text cannot be searched by field (`service = gateway AND level = error`), and a password passed to it is printed as is. pino writes JSON that log systems can search, and is one of the fastest Node loggers, so logging does not slow down requests.
+- **Where:** `libs/observability`, `logging/logger.ts` (`createLogger()`). Every service creates one logger at startup and passes it to whatever needs it. Secrets are hidden in two layers (a deep scrubber and `redact` paths), explained in the comments there.
+
+**pino-http**
+- **What:** Express middleware built on top of pino that writes one line per HTTP request, by itself, when the response has been sent: method, URL, status code and how long it took.
+- **Gap it fills:** without it, every route would have to log its own request, and some would forget. It also picks the level from the status (`error` for 5xx, `warn` for 4xx), so problems stand out.
+- **Where:** `libs/observability`, `logging/request-logger.ts` (`requestLogger(logger)`), registered once in each HTTP service, right after the correlation middleware.
+
+**pino and pino-http side by side**
+
+|                     | pino                                                                                                        | pino-http                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| What it is          | The logger: turns `logger.info(...)` into a JSON line, with levels, redaction, `mixin` and destinations       | A middleware built on top of pino                                        |
+| When it writes      | Only when your code calls it                                                                                | By itself, once per request, when the response is sent                  |
+| What it knows       | Nothing about HTTP                                                                                          | Requests and responses: method, URL, status, duration, errors            |
+| Who uses it         | Every file that wants to log something (services, repositories, startup, shutdown)                          | Registered once in the gateway's middleware chain                        |
+| Where it lives here | `logging/logger.ts`, `createLogger()`                                                                       | `logging/request-logger.ts`, `requestLogger(logger)`                     |
+
+- **How they fit together:** pino-http has no logger of its own. It is handed ours (`requestLogger(logger)`) and writes through it, so its line gets the same redaction, `service`, `hostname` and `correlationId` as every other line. pino-http adds only the HTTP part: the moment to write (response finished), the duration (`responseTime`), the level by status, and `req.id`.
+- **An analogy:** pino is the pen. pino-http is the receptionist who writes one entry in the visitor book for every visitor, using that same pen.
+- **A pino-http feature we do not use:** it also puts a logger on every request, `req.log`. We do not rely on it. Services get the logger passed in, and the correlation id comes from the async context, so code deep in a service never needs `req`.
+
 ## Production patterns
 
 **Errors as `problem+json` (RFC 9457)** (M4, errors PR)
@@ -157,3 +183,57 @@ Three settings on Node's HTTP server decide how long a connection or a request m
 - **What:** OpenTelemetry's auto-instrumentation records a span for each request by patching `http` and `express` while they are being loaded.
 - **What goes wrong:** ES module imports are hoisted, so by the time any line of `main.ts` runs, Express is already loaded. Started from there, the SDK patches nothing, and there are silently no traces: no error, just an empty Jaeger.
 - **The fix:** `node --import ./instrumentation.ts main.ts`. `--import` runs the SDK, and the ESM loader hook it registers, before the app's own imports. Every way a service starts has to change: the `nx serve` target, the Dockerfile `CMD` and `scripts/dev.sh`. Because the failure is silent, a test asserts that a request produces a span.
+
+**Correlation id and `AsyncLocalStorage`** (M4, logging PR; M6 gRPC; M10 events)
+- **What:** one id per incoming request, written on every log line that request causes, in every service it reaches. Searching the logs for that id shows the whole story of one request, even with hundreds of requests mixed together:
+  ```
+  {"msg":"post created","correlationId":"01938a7c-…","service":"gateway",…}
+  {"msg":"cache miss","correlationId":"01938a7c-…","service":"blog",…}
+  ```
+- **Which lines carry it:** pino writes a line only when code calls it. Request logging (pino-http) adds one automatic line per request when the response is finished, with method, URL, status and duration. Everything else is logged on purpose (`logger.warn('cache miss')`). Both kinds carry the id.
+
+*Why `AsyncLocalStorage`*
+- **The problem:** Node runs all requests on one thread, taking turns. While request A waits for the database, Node works on request B. A global variable cannot hold "the current request's id":
+  ```
+  let currentId;                           // shared by everyone
+  A: currentId = 'A'; await db.query()     ── A waits ──┐
+  B: currentId = 'B'; await db.query()                  │
+  A: resumes, logger.info('done')   ◀───────────────────┘
+     → writes correlationId 'B'   ✗ wrong request
+  ```
+- **The obvious alternative:** pass the id as an argument through every controller, service, repository and helper. Every signature grows, code we do not control (libraries, callbacks) breaks the chain, and one forgotten argument means lines without an id.
+- **What it does:** `AsyncLocalStorage` (built into Node, `node:async_hooks`) is a box that follows one chain of async work, like thread-local storage in Java or C#, but for promises and callbacks. `storage.run({ correlationId: 'A' }, handleA)` makes everything `handleA` calls or awaits, however deep and however much later, see `'A'`. Request B in its own `run` sees `'B'`. They cannot mix, even though they interleave on one thread.
+- **When the id goes away:** never explicitly. When the request is finished, its async chain has nothing left to run, nothing refers to the stored value any more, and the garbage collector frees it like any unused object. There is no cleanup step to forget. That is why the code uses `run()` and not `enterWith()`, which sets a value with no clear end and is easy to leak.
+- **The one trap:** something long-lived created inside a request keeps that request's context for as long as it lives. A Redis client created lazily on the first request would write that first request's id on its reconnect logs for hours, and so would a `setInterval` started in a handler. Create long-lived things (clients, timers, pools) at startup in `main.ts`, outside any request.
+
+*How the id travels between services*
+- Memory is not shared between services, so the id travels inside the messages:
+  ```
+  Browser ──HTTP──▶ gateway   creates the id, returns it as X-Request-Id
+                      │ gRPC: id in metadata (gRPC's headers)
+                      ▼
+                    blog      reads it from the metadata
+                      │ event via outbox → SNS/SQS: id in the envelope's `correlationId`
+                      ▼
+                    worker    reads it from the envelope
+  ```
+- The gateway creates the id itself and ignores any id the browser sends: a client-chosen id could be anything, for example a very long string or one with line breaks that fakes extra log lines (log injection).
+- Related but different: OpenTelemetry (tracing PR) carries a *trace id* along the same paths in the standard `traceparent` header. The correlation id is for searching logs, the trace id for the timing diagram in Jaeger. Both go on every log line, so you can jump from one to the other.
+
+*Where each service touches it*
+
+The code lives once, in `libs/observability`. Each service is its own process with its own storage, and only its edges use it:
+
+| Where | What is called | Examples |
+|---|---|---|
+| Entry points | `runWithCorrelationId(id, handler)` wraps the handling of each incoming request or message | gateway HTTP middleware (M4), gRPC server interceptor in `users` and `blog` (M6), SQS consumer in `worker` (M10), each scheduled job run with a new id (M11) |
+| Exit points | `getCorrelationId()` reads the id to pass it on | gRPC client interceptor (M6), the outbox when it writes an event (M10) |
+| Everything in between | nothing | controllers, services and repositories just call `logger.info(...)`; the logger reads the id by itself (pino's `mixin`) |
+
+**How Express tells normal middleware from error handlers** (M4, every middleware)
+- **What:** Express decides what kind of middleware a function is by **counting its parameters** (`fn.length`), not by its name or its types:
+  - 3 parameters `(req, res, next)`: normal middleware, runs on every request.
+  - 4 parameters `(err, req, res, next)`: error handler, runs **only** when an earlier middleware or route failed (threw, or called `next(err)`).
+- **What goes wrong:** one parameter too many, even an unused `_error`, silently turns normal middleware into an error handler. Express then skips it on every normal request. For the correlation middleware that would mean no `X-Request-Id` and no `correlationId` on any log line. It would run only after an error, with the arguments shifted (`req` would hold the error). The opposite mistake breaks the error middleware: written with 3 parameters, it is treated as normal middleware and never receives errors, so clients get Express's default HTML error page instead of `problem+json`.
+- **Why the compiler does not help:** this is a runtime rule of Express, not a type. TypeScript happily accepts either signature, and nothing fails until a request comes in.
+- **The guard:** keep normal middleware at exactly 3 parameters and the error middleware at exactly 4, even when one is unused (name it `_next` rather than leaving it out). Each middleware has a test that sends a real request through an Express app, so a wrong signature fails in CI instead of in production.

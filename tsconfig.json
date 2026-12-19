@@ -8,6 +8,9 @@
     },
     {
       "path": "./apps/gateway"
+    },
+    {
+      "path": "./libs/observability"
     }
   ]
 }
