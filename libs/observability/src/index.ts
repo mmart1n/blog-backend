@@ -1,2 +1,2 @@
-export * from './lib/logger.ts';
-export * from './lib/scrub.ts';
+export * from './lib/logging/logger.ts';
+export * from './lib/redaction/scrub.ts';

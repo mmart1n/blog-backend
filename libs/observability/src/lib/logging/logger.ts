@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { pino, stdTimeFunctions } from 'pino';
 import type { DestinationStream, LevelWithSilent, Logger } from 'pino';
-import { CENSOR, SECRET_FIELDS, scrubSecrets } from './scrub.ts';
+import { CENSOR, SECRET_FIELDS, scrubSecrets } from '../redaction/scrub.ts';
 
 export interface LoggerOptions {
   /**
@@ -52,9 +52,9 @@ export interface LoggerOptions {
  *
  * Two layers do this, because each one misses something the other catches:
  *
- * 1. The scrubber (`scrub.ts`) hides secret field names (`password`, `token`, ...) at any depth,
+ * 1. The scrubber (`redaction/scrub.ts`) hides secret field names (`password`, `token`, ...) at any depth,
  *    inside arrays, in any upper or lower case. It runs on what you pass to a log call. It skips
- *    Node's request and response objects on purpose (see `scrub.ts`), so it never sees headers.
+ *    Node's request and response objects on purpose (see `redaction/scrub.ts`), so it never sees headers.
  *
  * 2. pino's `redact` option works on the final shape of the line, by exact path. It covers the
  *    two places the scrubber cannot reach:
