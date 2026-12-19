@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import { pino, stdTimeFunctions } from 'pino';
 import type { DestinationStream, LevelWithSilent, Logger } from 'pino';
 import { CENSOR, SECRET_FIELDS, scrubSecrets } from '../redaction/scrub.ts';
+import { getCorrelationId } from '../correlation/correlation.ts';
 
 export interface LoggerOptions {
   /**
@@ -39,6 +40,24 @@ export interface LoggerOptions {
    * their own object with a `write(line)` method, to collect the lines and check them.
    */
   destination?: DestinationStream;
+}
+
+/**
+ * Adds the current request's correlation id to every log line, for example
+ * `{"msg":"post created","correlationId":"01938a7c-…",…}`.
+ *
+ * pino calls this on every single line and merges the object it returns into the line. That is
+ * how a service or repository gets the id on its logs without ever seeing the request: it just
+ * calls `logger.info(...)`, and the id comes from the async context (see `correlation.ts`).
+ *
+ * It runs on every line, so it must stay cheap: read the id and return, nothing more.
+ * Outside a request (startup, shutdown) there is no id, and it returns `{}` instead of
+ * `{ correlationId: undefined }`, so those lines simply have no such field.
+ */
+function mixin() {
+  const correlationId = getCorrelationId();
+
+  return correlationId ? { correlationId } : {};
 }
 
 /*
@@ -115,6 +134,9 @@ export function createLogger(options: LoggerOptions): Logger {
     formatters: {
       log: scrubSecrets,
     },
+
+    // Adds `correlationId` to every line (see `mixin` above).
+    mixin,
 
     // Layer 2, secret headers and child logger fields (see the comment above `REDACT_PATHS`).
     redact: { paths: REDACT_PATHS, censor: CENSOR },

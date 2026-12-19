@@ -1,2 +1,3 @@
 export * from './lib/logging/logger.ts';
 export * from './lib/redaction/scrub.ts';
+export * from './lib/correlation/correlation.ts';

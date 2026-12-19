@@ -1,5 +1,6 @@
 import type { LoggerOptions } from './logger.ts';
 import { createLogger } from './logger.ts';
+import { runWithCorrelationId } from '../correlation/correlation.ts';
 
 /**
  * Builds a logger that writes into an array instead of stdout, so a test can read what was
@@ -114,5 +115,18 @@ describe('createLogger', () => {
       message: 'connect failed',
       code: 'ECONNREFUSED',
     });
+  });
+
+  it('adds the correlation id to lines logged inside a request', () => {
+    // Protects the mixin: services and repositories get the request's id on their log lines
+    // without passing it around. Lines outside a request (startup) must not get an empty field.
+    const { logger, parsed } = captureLogger();
+
+    runWithCorrelationId('abc', () => logger.info('inside'));
+    logger.info('outside');
+
+    const [inside, outside] = parsed();
+    expect(inside).toMatchObject({ msg: 'inside', correlationId: 'abc' });
+    expect(outside).not.toHaveProperty('correlationId');
   });
 });
