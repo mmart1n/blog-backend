@@ -85,6 +85,12 @@ describe('notFoundHandler', () => {
 });
 
 describe('errorHandler', () => {
+  // Restores every spy after each test, even one whose assertions failed halfway. A spy left in
+  // place would keep `console.error` silent for every later test in this file.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   describe('the response body', () => {
     // The FE and API clients detect an error body by this content type (RFC 9457). Protects the
     // `.type()` before `.json()` order: the other way round, it would be plain application/json.
@@ -226,7 +232,5 @@ describe('errorHandler', () => {
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'stream failed' }),
     );
-
-    consoleError.mockRestore();
   });
 });

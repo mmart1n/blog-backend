@@ -48,6 +48,17 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** sends HTTP requests to an Express app in tests without opening a real port.
 - **Where:** gateway route tests.
 
+**Spies (`vi.spyOn`) and when to use them** (testing practice)
+- **What:** `vi.spyOn(object, 'method')` swaps a method on an existing object for a wrapper that records every call (how often, with which arguments). By default it still calls the real method. Adding `.mockImplementation(...)` replaces the real method too, for example to silence it.
+- **When to use one:**
+  - **The behaviour has no other visible result.** The only proof that something happened is that some function was called. Example: when a response has already started, our error handler hands the error to Express, whose only visible reaction is `console.error(err)`. The spy on `console.error` is how the test sees it (`error-handler.spec.ts`).
+  - **Something prints noise you cannot turn off.** The same spy with `.mockImplementation(() => undefined)` keeps a stack trace out of the test output, so a real failure is not lost among fake ones.
+  - **Code reads something the test cannot control,** such as the clock or randomness. Prefer the purpose-built tools first: `vi.useFakeTimers()` / `vi.setSystemTime()` for time.
+- **When not to use one:**
+  - **When the result can be checked directly.** Check the HTTP response, the returned value or the captured log line (`captureLogger()`), not "function X was called". A test of the result keeps passing after a refactor that keeps the behaviour; a test of the calls breaks.
+  - **On our own internals.** Spying on our own service function inside our own module tests how the code is written, not what it does. If a test needs to replace a dependency (a repository, a Redis client), pass a fake one in: our services take their dependencies as arguments (`createXxx({ deps })`), so no spy is needed.
+- **What goes wrong:** a spy changes a shared object (`console` is the same object for every test in the file). If it is not restored, the next tests run with the replaced method: here, `console.error` would stay silent, and a later test's real error would never be printed. Always restore it with `spy.mockRestore()` at the end, or with `vi.restoreAllMocks()` in an `afterEach`.
+
 **ESLint + typescript-eslint**
 - **What:** static analysis for bugs and bad patterns.
 - **Gap it fills:** the compiler checks types, not intent. ESLint enforces project rules the compiler cannot, for example that only `libs/config` reads `process.env`.
