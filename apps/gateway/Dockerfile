@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Production image for the gateway. Build from the repo root (the build context must contain the
-# workspace root and libs/config):
+# workspace root and the libs the gateway uses):
 #   npm run image:gateway
 #
 # Multi-stage build: tools that are only needed to BUILD (TypeScript, Nx, dev dependencies, npm
@@ -26,6 +26,8 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/http/package.json libs/http/
 COPY libs/observability/package.json libs/observability/
 # --ignore-scripts: npm would otherwise run every dependency's install scripts (preinstall,
 # postinstall) during the build. That is how npm supply-chain worms such as Shai-Hulud (2025)
@@ -36,11 +38,13 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY tsconfig.base.json ./
 COPY libs/config/ libs/config/
+COPY libs/contracts/ libs/contracts/
+COPY libs/http/ libs/http/
 COPY libs/observability/ libs/observability/
 COPY apps/gateway/ apps/gateway/
 # Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
 # not need the Nx daemon or the project graph. Project references build the libs (libs/config,
-# libs/observability) first.
+# libs/contracts, libs/http, libs/observability) first.
 # The binary is called by path, not through `npx`: if it were ever missing, npx would download
 # whatever package answers to that name from the registry and run it.
 RUN ./node_modules/.bin/tsc --build apps/gateway/tsconfig.lib.json
@@ -51,10 +55,12 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/http/package.json libs/http/
 COPY libs/observability/package.json libs/observability/
 # --workspace limits the install to the gateway and the workspace packages it depends on
-# (@blog/config and @blog/observability, linked as symlinks), including their own dependencies
-# such as pino. --omit=dev leaves out TypeScript, Vitest, ESLint, Nx and pino-pretty.
+# (@blog/config, @blog/contracts, @blog/http and @blog/observability, linked as symlinks),
+# including their own dependencies such as pino and zod. --omit=dev leaves out TypeScript, Vitest, ESLint, Nx and pino-pretty.
 RUN npm ci --omit=dev --workspace @blog/gateway --ignore-scripts --no-audit --no-fund
 
 # ---- runtime: distroless, no shell, no npm, non-root ------------------------------------
@@ -72,6 +78,10 @@ COPY --from=prod-deps /repo/package.json ./
 COPY --from=prod-deps /repo/node_modules ./node_modules
 COPY --from=build /repo/libs/config/package.json libs/config/
 COPY --from=build /repo/libs/config/dist libs/config/dist
+COPY --from=build /repo/libs/contracts/package.json libs/contracts/
+COPY --from=build /repo/libs/contracts/dist libs/contracts/dist
+COPY --from=build /repo/libs/http/package.json libs/http/
+COPY --from=build /repo/libs/http/dist libs/http/dist
 COPY --from=build /repo/libs/observability/package.json libs/observability/
 COPY --from=build /repo/libs/observability/dist libs/observability/dist
 COPY --from=build /repo/apps/gateway/package.json apps/gateway/

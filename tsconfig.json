@@ -11,6 +11,12 @@
     },
     {
       "path": "./libs/observability"
+    },
+    {
+      "path": "./libs/contracts"
+    },
+    {
+      "path": "./libs/http"
     }
   ]
 }

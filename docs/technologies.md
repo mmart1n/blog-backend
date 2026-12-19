@@ -48,6 +48,18 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** sends HTTP requests to an Express app in tests without opening a real port.
 - **Where:** gateway route tests.
 
+**Spies (`vi.spyOn`) and when to use them** (testing practice)
+- **What:** `vi.spyOn(object, 'method')` swaps a method on an existing object for a wrapper that records every call (how often, with which arguments). By default it still calls the real method. Adding `.mockImplementation(...)` replaces the real method too, for example to silence it.
+- **When to use one:**
+  - **The behaviour has no other visible result.** The only proof that something happened is that some function was called, and you cannot hand the code a fake of your own instead. Example: code that must call a third-party library's `close()` on shutdown.
+  - **Something prints noise you cannot turn off.** The same spy with `.mockImplementation(() => undefined)` keeps a stack trace out of the test output, so a real failure is not lost among fake ones.
+  - **Code reads something the test cannot control,** such as the clock or randomness. Prefer the purpose-built tools first: `vi.useFakeTimers()` / `vi.setSystemTime()` for time.
+- **When not to use one:**
+  - **When the result can be checked directly.** Check the HTTP response, the returned value or the captured log line (`captureLogger()`), not "function X was called". A test of the result keeps passing after a refactor that keeps the behaviour; a test of the calls breaks.
+  - **On our own internals.** Spying on our own service function inside our own module tests how the code is written, not what it does. If a test needs to replace a dependency (a repository, a Redis client), pass a fake one in: our services take their dependencies as arguments (`createXxx({ deps })`), so no spy is needed.
+- **Real case from this repo:** the error handler test first spied on `console.error` to prove an error was handed on to Express's default handler. It passed locally and failed in CI: Express skips that `console.error` when `NODE_ENV` is `test`. Vitest sets `test` when nothing else does (CI), but locally Nx loads `NODE_ENV=development` from `.env`. The test was checking a side effect of someone else's code, and that code's behaviour depended on the environment. The fix needed no spy: the test registers one more error handler after ours and checks what it receives (`error-handler.spec.ts`). Prefer such a stand-in that the test owns over spying on a global.
+- **What goes wrong:** a spy changes a shared object (`console` is the same object for every test in the file). If it is not restored, the next tests run with the replaced method: here, `console.error` would stay silent, and a later test's real error would never be printed. Always restore it with `spy.mockRestore()` at the end, or with `vi.restoreAllMocks()` in an `afterEach`.
+
 **ESLint + typescript-eslint**
 - **What:** static analysis for bugs and bad patterns.
 - **Gap it fills:** the compiler checks types, not intent. ESLint enforces project rules the compiler cannot, for example that only `libs/config` reads `process.env`.
@@ -151,16 +163,18 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** a standard JSON shape for HTTP errors, sent with the content type `application/problem+json`:
   ```json
   {
-    "type": "https://example.com/errors/post-not-found",
+    "type": "https://github.com/mmart1n/blog-backend/blob/main/docs/errors.md#post_not_found",
     "title": "Post not found",
     "status": 404,
     "detail": "No post with slug 'foo'.",
-    "code": "POST_NOT_FOUND"
+    "code": "POST_NOT_FOUND",
+    "instance": "urn:uuid:0199a8f2-7c41-7e3a-9b1d-4f6e2a8c5d10"
   }
   ```
-  `type`, `title`, `status`, `detail` and `instance` come from the RFC. `code` is our own extension, and it is stable: the FE branches on `code`, never on the message text, because messages are translated (`Accept-Language`, EN and BG).
+  `type`, `title`, `status`, `detail` and `instance` come from the RFC. `code` is our own extension, and it is stable: the FE branches on `code`, never on the message text, because messages are translated (`Accept-Language`, EN and BG). `type` links to the code's section in [errors.md](errors.md), and `instance` is the request's correlation id, so a reported error leads straight to its log lines (ADR 0012).
 - **The error middleware:** Express treats a middleware with four arguments `(err, req, res, next)` as an error handler. It is registered last, so every thrown error or `next(err)` ends up there. An `AppError` becomes its matching problem response. Anything unexpected becomes a generic `500 INTERNAL_ERROR`: the real error is logged on the server, and the client never sees a stack trace.
 - **Gap it fills:** without one place that builds errors, every route invents its own shape, the FE needs a special case per endpoint, and a forgotten `try/catch` leaks a stack trace (which tells an attacker file paths and library versions).
+- **Where:** codes and the zod schema in `libs/contracts` (`errors/`); `AppError`, `errorHandler()` and `notFoundHandler()` in `libs/http`, registered last in each HTTP service.
 
 **`Retry-After`** (M4, rate limiting PR)
 - **What:** a response header, sent with `429 Too Many Requests` (and `503 Service Unavailable`), saying how many seconds to wait before trying again: `Retry-After: 42`.
@@ -237,3 +251,24 @@ The code lives once, in `libs/observability`. Each service is its own process wi
 - **What goes wrong:** one parameter too many, even an unused `_error`, silently turns normal middleware into an error handler. Express then skips it on every normal request. For the correlation middleware that would mean no `X-Request-Id` and no `correlationId` on any log line. It would run only after an error, with the arguments shifted (`req` would hold the error). The opposite mistake breaks the error middleware: written with 3 parameters, it is treated as normal middleware and never receives errors, so clients get Express's default HTML error page instead of `problem+json`.
 - **Why the compiler does not help:** this is a runtime rule of Express, not a type. TypeScript happily accepts either signature, and nothing fails until a request comes in.
 - **The guard:** keep normal middleware at exactly 3 parameters and the error middleware at exactly 4, even when one is unused (name it `_next` rather than leaving it out). Each middleware has a test that sends a real request through an Express app, so a wrong signature fails in CI instead of in production.
+
+**How errors from async routes reach the error handler** (M4, every async route)
+- **What:** Express 5 watches the promise an `async` route returns. If it rejects, Express calls `next(err)` itself, so the error reaches our error middleware like any thrown error. Our routes need no try/catch and no wrapper.
+- **What went wrong before Express 5:** Express 4 caught only errors thrown **synchronously** inside a handler. An `async` function never throws synchronously; when it fails, its promise just rejects, and Express 4 ignored that promise:
+  ```ts
+  app.get('/posts', async (req, res) => {
+    const posts = await db.findPosts(); // rejects
+    res.json(posts);
+  });
+  ```
+  The error never reached the error middleware. The client got no response at all, and the request hung until it timed out. Node reported an `unhandledRejection`, which since Node 15 crashes the whole process by default, taking every other in-flight request down with it.
+- **The workarounds people used with Express 4:**
+  - **try/catch in every route,** calling `next(err)` in the `catch`. It works, but it is boilerplate, and forgetting it in one route brings the hang back.
+  - **A wrapper function** that turns a rejection into `next(err)`. This is what the `express-async-handler` package does:
+    ```ts
+    const asyncHandler = (fn) => (req, res, next) =>
+      Promise.resolve(fn(req, res, next)).catch(next);
+    app.get('/posts', asyncHandler(async (req, res) => { ... }));
+    ```
+  - **`express-async-errors`,** imported once, which monkey-patched (rewrote at runtime) Express's router so every handler was wrapped automatically. Convenient, but it depended on Express internals and could break on any Express update.
+- **Why it matters here:** Express 5 builds the wrapper's job into its router, so none of this is needed. If you read older Express code or tutorials, the wrappers above are why they exist; don't copy them into this repo. The error handler's tests include an async route that rejects, so a regression (for example a downgrade to Express 4) fails in CI.

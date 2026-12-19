@@ -4,6 +4,7 @@ import {
   requestLogger,
   type Logger,
 } from '@blog/observability';
+import { errorHandler, notFoundHandler } from '@blog/http';
 import { probeRoutes, publicHealthRoutes } from './health/health.routes.ts';
 import type { ReadinessCheck } from './health/health.service.ts';
 
@@ -38,6 +39,15 @@ export function createApp(options: AppOptions): Express {
   const checks = options.readinessChecks ?? [];
   app.use('/health', probeRoutes(checks));
   app.use('/api/v1/health', publicHealthRoutes(checks));
+
+  // These two always come last, after every route:
+  // 1. A request that reaches `notFoundHandler()` matched no route above, so it is a 404. Placed
+  //    before a route, it would answer 404 before that route ever got a chance.
+  // 2. `errorHandler()` turns every error from above (a thrown error, `next(err)`, a rejected
+  //    async route, the 404) into a problem+json response. Express only sends an error to error
+  //    handlers registered after the place it happened, so this one must be the very last.
+  app.use(notFoundHandler());
+  app.use(errorHandler());
 
   return app;
 }
