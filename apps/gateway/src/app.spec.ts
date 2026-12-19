@@ -104,3 +104,26 @@ describe('gateway request logging', () => {
     expect(lines).toHaveLength(0);
   });
 });
+
+// The library's tests (libs/http) check every error case in detail. These prove the gateway
+// registered the handlers in the right place. The values are plain strings on purpose: this is the
+// contract the FE receives, so renaming a constant by mistake must fail here.
+describe('gateway errors', () => {
+  // `notFoundHandler()` only passes a NotFoundError on; the problem+json body is built by
+  // `errorHandler()`. So this one request proves both are registered, after the routes.
+  it('answers an unknown route with a problem+json 404', async () => {
+    const res = await request(buildApp()).get('/api/v1/no-such-route');
+
+    expect(res.status).toBe(404);
+    expect(res.type).toBe('application/problem+json');
+    expect(res.body.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  // Proves the order: the error handler runs inside the correlation middleware's context. If it
+  // were registered before it, there would be no id and `instance` would be missing.
+  it("puts the request's X-Request-Id into instance", async () => {
+    const res = await request(buildApp()).get('/api/v1/no-such-route');
+
+    expect(res.body.instance).toBe(`urn:uuid:${res.headers['x-request-id']}`);
+  });
+});
