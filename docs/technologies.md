@@ -237,3 +237,24 @@ The code lives once, in `libs/observability`. Each service is its own process wi
 - **What goes wrong:** one parameter too many, even an unused `_error`, silently turns normal middleware into an error handler. Express then skips it on every normal request. For the correlation middleware that would mean no `X-Request-Id` and no `correlationId` on any log line. It would run only after an error, with the arguments shifted (`req` would hold the error). The opposite mistake breaks the error middleware: written with 3 parameters, it is treated as normal middleware and never receives errors, so clients get Express's default HTML error page instead of `problem+json`.
 - **Why the compiler does not help:** this is a runtime rule of Express, not a type. TypeScript happily accepts either signature, and nothing fails until a request comes in.
 - **The guard:** keep normal middleware at exactly 3 parameters and the error middleware at exactly 4, even when one is unused (name it `_next` rather than leaving it out). Each middleware has a test that sends a real request through an Express app, so a wrong signature fails in CI instead of in production.
+
+**How errors from async routes reach the error handler** (M4, every async route)
+- **What:** Express 5 watches the promise an `async` route returns. If it rejects, Express calls `next(err)` itself, so the error reaches our error middleware like any thrown error. Our routes need no try/catch and no wrapper.
+- **What went wrong before Express 5:** Express 4 caught only errors thrown **synchronously** inside a handler. An `async` function never throws synchronously; when it fails, its promise just rejects, and Express 4 ignored that promise:
+  ```ts
+  app.get('/posts', async (req, res) => {
+    const posts = await db.findPosts(); // rejects
+    res.json(posts);
+  });
+  ```
+  The error never reached the error middleware. The client got no response at all, and the request hung until it timed out. Node reported an `unhandledRejection`, which since Node 15 crashes the whole process by default, taking every other in-flight request down with it.
+- **The workarounds people used with Express 4:**
+  - **try/catch in every route,** calling `next(err)` in the `catch`. It works, but it is boilerplate, and forgetting it in one route brings the hang back.
+  - **A wrapper function** that turns a rejection into `next(err)`. This is what the `express-async-handler` package does:
+    ```ts
+    const asyncHandler = (fn) => (req, res, next) =>
+      Promise.resolve(fn(req, res, next)).catch(next);
+    app.get('/posts', asyncHandler(async (req, res) => { ... }));
+    ```
+  - **`express-async-errors`,** imported once, which monkey-patched (rewrote at runtime) Express's router so every handler was wrapped automatically. Convenient, but it depended on Express internals and could break on any Express update.
+- **Why it matters here:** Express 5 builds the wrapper's job into its router, so none of this is needed. If you read older Express code or tutorials, the wrappers above are why they exist; don't copy them into this repo. The error handler's tests include an async route that rejects, so a regression (for example a downgrade to Express 4) fails in CI.
