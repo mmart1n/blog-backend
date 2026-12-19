@@ -203,3 +203,11 @@ The code lives once, in `libs/observability`. Each service is its own process wi
 | Entry points | `runWithCorrelationId(id, handler)` wraps the handling of each incoming request or message | gateway HTTP middleware (M4), gRPC server interceptor in `users` and `blog` (M6), SQS consumer in `worker` (M10), each scheduled job run with a new id (M11) |
 | Exit points | `getCorrelationId()` reads the id to pass it on | gRPC client interceptor (M6), the outbox when it writes an event (M10) |
 | Everything in between | nothing | controllers, services and repositories just call `logger.info(...)`; the logger reads the id by itself (pino's `mixin`) |
+
+**How Express tells normal middleware from error handlers** (M4, every middleware)
+- **What:** Express decides what kind of middleware a function is by **counting its parameters** (`fn.length`), not by its name or its types:
+  - 3 parameters `(req, res, next)`: normal middleware, runs on every request.
+  - 4 parameters `(err, req, res, next)`: error handler, runs **only** when an earlier middleware or route failed (threw, or called `next(err)`).
+- **What goes wrong:** one parameter too many, even an unused `_error`, silently turns normal middleware into an error handler. Express then skips it on every normal request. For the correlation middleware that would mean no `X-Request-Id` and no `correlationId` on any log line. It would run only after an error, with the arguments shifted (`req` would hold the error). The opposite mistake breaks the error middleware: written with 3 parameters, it is treated as normal middleware and never receives errors, so clients get Express's default HTML error page instead of `problem+json`.
+- **Why the compiler does not help:** this is a runtime rule of Express, not a type. TypeScript happily accepts either signature, and nothing fails until a request comes in.
+- **The guard:** keep normal middleware at exactly 3 parameters and the error middleware at exactly 4, even when one is unused (name it `_next` rather than leaving it out). Each middleware has a test that sends a real request through an Express app, so a wrong signature fails in CI instead of in production.
