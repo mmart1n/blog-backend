@@ -1,33 +1,8 @@
-import type { LoggerOptions } from './logger.ts';
-import { createLogger } from './logger.ts';
 import { runWithCorrelationId } from '../correlation/correlation.ts';
-
-/**
- * Builds a logger that writes into an array instead of stdout, so a test can read what was
- * logged. pino accepts any object with a `write(line)` method as its destination.
- */
-function captureLogger(options: Partial<LoggerOptions> = {}) {
-  const lines: string[] = [];
-  const logger = createLogger({
-    service: 'test-service',
-    level: 'info',
-    pretty: false,
-    destination: {
-      write: (line: string) => {
-        lines.push(line);
-      },
-    },
-    ...options,
-  });
-  // `output` is everything written, as one string, for "this secret appears nowhere" checks.
-  // `parsed` turns each line back into an object, for checks on single fields.
-  return {
-    logger,
-    output: () => lines.join(''),
-    parsed: () =>
-      lines.map((line) => JSON.parse(line) as Record<string, unknown>),
-  };
-}
+// The shared test helpers, from this library's `testing` entry point (`@blog/observability/testing`
+// for other projects). `captureLogger` builds a real logger with `createLogger` that writes into
+// an array instead of stdout.
+import { captureLogger } from '../../testing.ts';
 
 describe('createLogger', () => {
   // The next two tests protect ADR 0006, "Secrets in logs and errors": no cookie, token or
@@ -71,46 +46,44 @@ describe('createLogger', () => {
   it('writes the service and hostname on every line, but no pid', () => {
     // `service` tells the services apart once all logs end up in one place. `pid` is dropped
     // because inside a container it is always 1.
-    const { logger, parsed } = captureLogger();
+    const { logger, onlyLine } = captureLogger();
 
     logger.info('hello');
 
-    const [line] = parsed();
+    const line = onlyLine();
     expect(line).toMatchObject({ service: 'test-service', msg: 'hello' });
     expect(line).toHaveProperty('hostname');
     expect(line).not.toHaveProperty('pid');
   });
 
   it('writes the time as a readable ISO date', () => {
-    const { logger, parsed } = captureLogger();
+    const { logger, onlyLine } = captureLogger();
 
     logger.info('hello');
 
-    expect(parsed()[0]?.['time']).toMatch(
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
-    );
+    expect(onlyLine()['time']).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
   });
 
   it('skips lines below the configured level', () => {
     // `LOG_LEVEL` must work: with `warn`, everyday `info` lines are not written at all.
-    const { logger, parsed } = captureLogger({ level: 'warn' });
+    const { logger, parsedLines } = captureLogger({ level: 'warn' });
 
     logger.info('skipped');
     logger.warn('written');
 
-    expect(parsed().map((line) => line['msg'])).toEqual(['written']);
+    expect(parsedLines().map((line) => line['msg'])).toEqual(['written']);
   });
 
   it('keeps error details, including the error code', () => {
     // Errors must stay useful for debugging: `code` is deliberately not on the secret list.
-    const { logger, parsed } = captureLogger();
+    const { logger, onlyLine } = captureLogger();
     const error = Object.assign(new Error('connect failed'), {
       code: 'ECONNREFUSED',
     });
 
     logger.error({ err: error }, 'database down');
 
-    expect(parsed()[0]?.['err']).toMatchObject({
+    expect(onlyLine()['err']).toMatchObject({
       type: 'Error',
       message: 'connect failed',
       code: 'ECONNREFUSED',
@@ -120,12 +93,12 @@ describe('createLogger', () => {
   it('adds the correlation id to lines logged inside a request', () => {
     // Protects the mixin: services and repositories get the request's id on their log lines
     // without passing it around. Lines outside a request (startup) must not get an empty field.
-    const { logger, parsed } = captureLogger();
+    const { logger, parsedLines } = captureLogger();
 
     runWithCorrelationId('abc', () => logger.info('inside'));
     logger.info('outside');
 
-    const [inside, outside] = parsed();
+    const [inside, outside] = parsedLines();
     expect(inside).toMatchObject({ msg: 'inside', correlationId: 'abc' });
     expect(outside).not.toHaveProperty('correlationId');
   });

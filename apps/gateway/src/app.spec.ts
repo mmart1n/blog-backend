@@ -1,7 +1,13 @@
 import request from 'supertest';
 import { createLogger } from '@blog/observability';
+import {
+  captureLogger,
+  UUID_V7_PATTERN,
+  type RequestLogLine,
+} from '@blog/observability/testing';
 import { createApp, type AppOptions } from './app.ts';
 
+// These tests check routes, not logging, so the logger writes nothing.
 const silentLogger = createLogger({
   service: 'gateway',
   level: 'silent',
@@ -63,70 +69,38 @@ describe('gateway app', () => {
   });
 });
 
-// A UUIDv7: 8-4-4-4-12 hex digits, the version digit `7` at the start of the third group, and the
-// variant (8, 9, a or b) at the start of the fourth.
-const UUID_V7_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const lines: string[] = [];
-const app = createApp({
-  logger: createLogger({
-    service: 'gateway',
-    level: 'info',
-    pretty: false,
-    destination: {
-      write: (line: string) => {
-        lines.push(line);
-      },
-    },
-  }),
-});
-
-/** The shape of the line `requestLogger` writes, so tests read fields without casts. */
-interface RequestLogLine {
-  level: number;
-  correlationId?: string;
-  responseTime: number;
-  req: { id: string; method: string; url: string; userAgent?: string };
-  res: { statusCode: number };
-}
-
-/**
- * The single line written for the request, parsed. Fails the test with a clear message when
- * there is no line or more than one, instead of a confusing "cannot read property of undefined"
- * further down.
- *
- * pino-http writes its line when the response is finished, which is before supertest hands the
- * response back to the test, so the line is always there by the time this runs.
- */
-function onlyLine(): RequestLogLine {
-  const [line, ...rest] = lines;
-  if (line === undefined || rest.length > 0) {
-    throw new Error(`expected exactly one log line, got ${lines.length}`);
-  }
-  return JSON.parse(line) as RequestLogLine;
-}
-
 describe('gateway request logging', () => {
+  // The library's own tests prove each middleware works on its own. These prove the gateway
+  // registered them, and in the right order: correlation first, then request logging.
+  const { logger, lines, onlyLine, clear } = captureLogger({
+    service: 'gateway',
+  });
+  const app = createApp({ logger });
+
   beforeEach(() => {
-    lines.length = 0;
+    clear();
   });
 
   it('returns a UUIDv7 correlation id in the X-Request-Id header', async () => {
     const res = await request(app).get('/api/v1/health');
+
     expect(res.headers['x-request-id']).toMatch(UUID_V7_PATTERN);
   });
 
   it('logs each API request with the same id the client received', async () => {
+    // If request logging were registered before the correlation middleware, it would find no id
+    // and make up its own, and the line would not match the header the client got.
     const res = await request(app).get('/api/v1/health');
-    const line = onlyLine();
 
-    expect(lines).toHaveLength(1);
+    const line = onlyLine<RequestLogLine>();
     expect(line.req.id).toBe(res.headers['x-request-id']);
     expect(line.correlationId).toBe(line.req.id);
   });
 
-  it('returns a UUIDv7 correlation id in the X-Request-Id header', async () => {
+  it('does not log health probes', async () => {
+    // Docker calls the probes every few seconds; they must not flood the log.
     await request(app).get('/health/live');
+
     expect(lines).toHaveLength(0);
   });
 });

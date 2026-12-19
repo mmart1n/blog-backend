@@ -1,31 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import request from 'supertest';
 import { correlationMiddleware } from '../correlation/correlation-middleware.ts';
-import { createLogger } from './logger.ts';
 import { requestLogger } from './request-logger.ts';
+// Shared test helpers (`@blog/observability/testing` for other projects).
+import { captureLogger, type RequestLogLine } from '../../testing.ts';
 
-/** The shape of the line `requestLogger` writes, so tests read fields without casts. */
-interface RequestLogLine {
-  level: number;
-  correlationId?: string;
-  responseTime: number;
-  req: { id: string; method: string; url: string; userAgent?: string };
-  res: { statusCode: number };
-}
-
-// The logger writes into this array instead of stdout, so each test can read what was logged.
+// The logger writes into an array instead of stdout, so each test can read what was logged.
 // It is emptied before every test (`beforeEach` below), so tests cannot see each other's lines.
-const lines: string[] = [];
-const logger = createLogger({
-  service: 'test-service',
-  level: 'info',
-  pretty: false,
-  destination: {
-    write: (line: string) => {
-      lines.push(line);
-    },
-  },
-});
+const { logger, lines, output, onlyLine, clear } = captureLogger();
 
 /*
  * A tiny Node request handler with the same middleware order as the gateway: correlation first,
@@ -44,25 +26,9 @@ const handler = (req: IncomingMessage, res: ServerResponse) =>
     }),
   );
 
-/**
- * The single line written for the request, parsed. Fails the test with a clear message when
- * there is no line or more than one, instead of a confusing "cannot read property of undefined"
- * further down.
- *
- * pino-http writes its line when the response is finished, which is before supertest hands the
- * response back to the test, so the line is always there by the time this runs.
- */
-function onlyLine(): RequestLogLine {
-  const [line, ...rest] = lines;
-  if (line === undefined || rest.length > 0) {
-    throw new Error(`expected exactly one log line, got ${lines.length}`);
-  }
-  return JSON.parse(line) as RequestLogLine;
-}
-
 describe('requestLogger', () => {
   beforeEach(() => {
-    lines.length = 0;
+    clear();
   });
 
   it('writes one line per request with method, url, status and response time', async () => {
@@ -70,7 +36,7 @@ describe('requestLogger', () => {
     // answered and how long it took, without any route having to log it.
     await request(handler).get('/status/201');
 
-    const line = onlyLine();
+    const line = onlyLine<RequestLogLine>();
     expect(line.req).toMatchObject({ method: 'GET', url: '/status/201' });
     expect(line.res).toEqual({ statusCode: 201 });
     expect(line.responseTime).toBeTypeOf('number');
@@ -82,7 +48,7 @@ describe('requestLogger', () => {
     // as a second, different id.
     const response = await request(handler).get('/');
 
-    const line = onlyLine();
+    const line = onlyLine<RequestLogLine>();
     expect(line.req.id).toBe(response.headers['x-request-id']);
     expect(line.correlationId).toBe(line.req.id);
   });
@@ -100,7 +66,7 @@ describe('requestLogger', () => {
       // alerts can trigger on errors without firing for every bad request.
       await request(handler).get(`/status/${status}`);
 
-      expect(onlyLine().level).toBe(pinoLevel);
+      expect(onlyLine<RequestLogLine>().level).toBe(pinoLevel);
     },
   );
 
@@ -131,9 +97,9 @@ describe('requestLogger', () => {
 
     // Checked on the raw output, not the parsed fields: that also catches a secret leaking under
     // some other key.
-    expect(lines.join('')).not.toContain('s3cret');
-    expect(lines.join('')).not.toContain('abc.def');
-    const line = onlyLine();
+    expect(output()).not.toContain('s3cret');
+    expect(output()).not.toContain('abc.def');
+    const line = onlyLine<RequestLogLine>();
     expect(line.req).not.toHaveProperty('headers');
     expect(line.req.userAgent).toBe('test-agent');
   });

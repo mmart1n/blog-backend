@@ -2,11 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import request from 'supertest';
 import { correlationMiddleware } from './correlation-middleware.ts';
 import { getCorrelationId } from './correlation.ts';
-
-// A UUIDv7: 8-4-4-4-12 hex digits, the version digit `7` at the start of the third group, and the
-// variant (8, 9, a or b) at the start of the fourth.
-const UUID_V7_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Shared test helpers (`@blog/observability/testing` for other projects).
+import { UUID_V7_PATTERN } from '../../testing.ts';
 
 /*
  * A tiny Node request handler instead of an Express app: this library does not depend on Express,
