@@ -2,25 +2,14 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import {
   ERROR_DOCS_URL,
   ErrorCode,
+  type Locale,
   PROBLEM_CONTENT_TYPE,
   type ProblemDetails,
 } from '@blog/contracts';
 import { getCorrelationId } from '@blog/observability';
 import { AppError, NotFoundError } from './app-error.ts';
-
-/**
- * The short, human-readable summary for each code (the `title` field of problem+json).
- *
- * Typed as `Record<ErrorCode, string>` on purpose: when someone adds a new code to
- * `errorCodeSchema`, the build fails here until it has a title. A plain object would silently
- * answer with `title: undefined`.
- *
- * English only for now; the next PR (localized errors) picks the language from `Accept-Language`.
- */
-const TITLES: Record<ErrorCode, string> = {
-  ROUTE_NOT_FOUND: 'Route not found',
-  INTERNAL_ERROR: 'Internal server error',
-};
+import { ERROR_TITLES } from './error-titles.ts';
+import { negotiateLocale } from '../i18n/negotiate-locale.ts';
 
 /**
  * Turns an `AppError` into the RFC 9457 body the client receives.
@@ -33,7 +22,7 @@ const TITLES: Record<ErrorCode, string> = {
  *   "I got an error, instance urn:uuid:0199..." gives us exactly the id to search the logs for.
  *   `urn:uuid:` makes it a valid URI, which RFC 9457 asks for.
  */
-function toProblem(error: AppError): ProblemDetails {
+function toProblem(error: AppError, locale: Locale): ProblemDetails {
   // `toLowerCase`, not `toLocaleLowerCase`: the locale version follows the server's language
   // settings. On a machine set to Turkish, "I" lowercases to a dotless "ı", so `INTERNAL_ERROR`
   // would become `ınternal_error` and the link would break. Ids and anchors are not human text,
@@ -43,7 +32,7 @@ function toProblem(error: AppError): ProblemDetails {
 
   return {
     type: `${ERROR_DOCS_URL}#${anchor}`,
-    title: TITLES[error.code],
+    title: ERROR_TITLES[locale][error.code],
     status: error.status,
     code: error.code,
     detail: error.detail,
@@ -77,7 +66,7 @@ export function notFoundHandler(): RequestHandler {
 export function errorHandler(): ErrorRequestHandler {
   // `err` is `unknown`, not `Error`: JavaScript can throw anything (`throw 'oops'`,
   // `throw { code: 1 }`), so we must not assume it has `.message` or `.stack`.
-  return (err: unknown, _req, res, next) => {
+  return (err: unknown, req, res, next) => {
     // Part of the response is already on the wire (for example a stream failed halfway), so we
     // cannot send a status and a new body any more. Express's default handler closes the
     // connection, which tells the client the response is incomplete.
@@ -106,8 +95,23 @@ export function errorHandler(): ErrorRequestHandler {
       res.err = err instanceof Error ? err : error;
     }
 
+    // The title is in the client's language (`Accept-Language`, en or bg, anything else en).
+    // `code` stays the same in every language, so clients never depend on the wording.
+    const locale = negotiateLocale(req);
+    // `Vary: Accept-Language` tells every cache on the way (browser, CDN) that this URL has a
+    // different answer per language. Without it, a cache could store the Bulgarian error and
+    // serve it to an English user. `res.vary` appends to an existing `Vary` (CORS will add
+    // `Origin`), where `res.set('Vary', ...)` would overwrite it.
+    res.vary('Accept-Language');
+    // Says which language the client actually got, which may differ from what it asked for when
+    // we fell back to English.
+    res.set('Content-Language', locale);
+
     // `.type()` before `.json()`: `.json()` sets `application/json` only when no Content-Type is
     // set yet, so this order keeps `application/problem+json`.
-    res.status(error.status).type(PROBLEM_CONTENT_TYPE).json(toProblem(error));
+    res
+      .status(error.status)
+      .type(PROBLEM_CONTENT_TYPE)
+      .json(toProblem(error, locale));
   };
 }
