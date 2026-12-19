@@ -42,7 +42,7 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M8 | Cover image: presigned POST, image Lambda (magic bytes, pixel limit, metadata strip, WebP variants), CDN |
 | M9 | Comments in `blog`: Postgres, cursor pagination, author edit and delete, admin delete, moderation, author names from `users` over gRPC with fallback, events |
 | M10 | Outbox, `worker` service, search indexing, OpenSearch |
-| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs |
+| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs. Decide the BE i18n library here, in an ADR (likely i18next with key extraction): emails are the first free text to translate. Error titles stay a typed table keyed by code (#77) |
 | M12 | Translation in `blog`: DynamoDB cache, access rules and limits, output sanitization. Feature flags (see below) |
 | M13 | WebSocket notifications |
 | M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics |

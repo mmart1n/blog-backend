@@ -65,6 +65,11 @@ function buildApp({
     res.write('partial');
     next(new Error('stream failed'));
   });
+  // Something earlier (CORS, later) already set `Vary` before the request failed.
+  app.get('/vary', (_req, res) => {
+    res.vary('Origin');
+    throw new Error('fails after another middleware set Vary');
+  });
 
   app.use(notFoundHandler());
   app.use(errorHandler());
@@ -190,6 +195,67 @@ describe('errorHandler', () => {
 
       expect(response.status).toBe(500);
       expect(response.body.code).toBe(ErrorCode.INTERNAL_ERROR);
+    });
+  });
+
+  // The expected titles are plain strings, not read from ERROR_TITLES: a test that took them from
+  // the same table as the code would still pass with a wrong translation.
+  describe('localization', () => {
+    // A Bulgarian client gets a Bulgarian title, and `Content-Language` says so.
+    it('answers with the title in the language the client asked for', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app)
+        .get('/app-error')
+        .set('Accept-Language', 'bg');
+
+      expect(response.body.title).toBe('Адресът не е намерен');
+      expect(response.headers['content-language']).toBe('bg');
+    });
+
+    // "Anything else falls back to English" (CLAUDE.md). `Content-Language` reports the language
+    // actually sent, not the one asked for.
+    it('falls back to English for a language we do not support', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app)
+        .get('/app-error')
+        .set('Accept-Language', 'fr');
+
+      expect(response.body.title).toBe('Route not found');
+      expect(response.headers['content-language']).toBe('en');
+    });
+
+    // Clients branch on `code`, so translating it would break them in one language only.
+    it('keeps the same code in every language', async () => {
+      const { app } = buildApp();
+
+      const [english, bulgarian] = await Promise.all([
+        request(app).get('/app-error').set('Accept-Language', 'en'),
+        request(app).get('/app-error').set('Accept-Language', 'bg'),
+      ]);
+
+      expect(english.body.code).toBe('ROUTE_NOT_FOUND');
+      expect(bulgarian.body.code).toBe('ROUTE_NOT_FOUND');
+    });
+
+    // Without `Vary`, a cache that stored one language's answer would serve it to everyone.
+    it('tells caches that the answer depends on Accept-Language', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/app-error');
+
+      expect(response.headers['vary']).toBe('Accept-Language');
+    });
+
+    // Protects `res.vary` over `res.set('Vary', ...)`: the second would drop `Origin`, and a
+    // cache could then mix up answers meant for different origins.
+    it('keeps a Vary value set before the error', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/vary');
+
+      expect(response.headers['vary']).toBe('Origin, Accept-Language');
     });
   });
 

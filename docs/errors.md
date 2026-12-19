@@ -18,6 +18,14 @@ Every error from the API is an RFC 9457 `application/problem+json` body with a s
 
 The codes are defined in `libs/contracts/src/lib/errors/error-code.ts`. Adding one means adding its section here, with a heading that is exactly the code: GitHub turns `## SOME_CODE` into the anchor `#some_code`, which is where `type` points.
 
+## Language
+
+`title` comes in the language the request asks for with `Accept-Language`: `en` or `bg`, anything else gets `en`. The response says which one it got in `Content-Language`, and sends `Vary: Accept-Language` so caches keep one copy per language. `code`, `type` and `instance` are the same in every language.
+
+For the FE:
+- **Send the UI's language as `Accept-Language` on every API request** (one HTTP interceptor). The browser's own header follows the browser or OS settings, not the language picked on the site, so without this a Bulgarian browser showing the English UI gets Bulgarian errors.
+- **Show your own text per `code`,** translated with the rest of the UI. The `title` is a fallback for codes the FE does not know yet and for other API clients.
+
 ## ROUTE_NOT_FOUND
 
 **Status:** 404
