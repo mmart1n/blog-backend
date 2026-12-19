@@ -110,7 +110,7 @@ M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + H
 - Plan first for anything beyond one file. Wait for approval on structural changes.
 - One milestone item is one small PR on its own branch. Do not bundle.
 - Before starting a PR's work, Claude opens its issue with `gh issue create` (Context, Scope, Out of scope, Done when) in the current milestone, after the owner approved the plan. This is a standing permission for issues only.
-- Claude pushes branches only when asked. The owner opens and merges PRs. Never `gh pr create` or merge unless told. Never touch `main` or `development` directly.
+- Claude pushes branches only when asked. When a PR's work is done and checked, Claude asks whether to open the PR, and opens it (`gh pr create`) only after the owner says yes. Title in Conventional Commits; body follows the PR template (`Closes #N`, Summary, How it was tested). The owner reviews and merges: Claude never merges. Never touch `main` or `development` directly.
 - Do not commit unless asked.
 - Never add a dependency, service, queue or AWS resource outside the current milestone without asking. Budget is tight, so state the cost of anything that adds an AWS resource.
 - Keep this file and the Commands section current in the same PR that changes them.
