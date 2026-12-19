@@ -15,9 +15,15 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
   en: {
     ROUTE_NOT_FOUND: 'Route not found',
     INTERNAL_ERROR: 'Internal server error',
+    VALIDATION_FAILED: 'Invalid request',
+    MALFORMED_JSON: 'Malformed JSON',
+    PAYLOAD_TOO_LARGE: 'Request body too large',
   },
   bg: {
     ROUTE_NOT_FOUND: 'Адресът не е намерен',
     INTERNAL_ERROR: 'Вътрешна грешка на сървъра',
+    VALIDATION_FAILED: 'Невалидна заявка',
+    MALFORMED_JSON: 'Невалиден JSON',
+    PAYLOAD_TOO_LARGE: 'Тялото на заявката е твърде голямо',
   },
 };

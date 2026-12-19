@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { errorCodeSchema } from './error-code.ts';
+import { validationIssueSchema } from './validation-issue.ts';
 
 /**
  * The body of every error response: RFC 9457 "Problem Details for HTTP APIs", sent with the
@@ -37,6 +38,9 @@ export const problemDetailsSchema = z.object({
   instance: z.string().optional(),
   // Our stable code: the only field the FE branches on (see `error-code.ts`).
   code: errorCodeSchema,
+  // Only on `VALIDATION_FAILED`: one entry per wrong field (see `validation-issue.ts`). RFC 9457
+  // allows extra members like this one and `code`.
+  errors: z.array(validationIssueSchema).optional(),
 });
 
 export type ProblemDetails = z.infer<typeof problemDetailsSchema>;
