@@ -176,6 +176,18 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **Gap it fills:** without one place that builds errors, every route invents its own shape, the FE needs a special case per endpoint, and a forgotten `try/catch` leaks a stack trace (which tells an attacker file paths and library versions).
 - **Where:** codes and the zod schema in `libs/contracts` (`errors/`); `AppError`, `errorHandler()` and `notFoundHandler()` in `libs/http`, registered last in each HTTP service.
 
+**Language negotiation with `Accept-Language`** (M4, localized errors PR)
+- **What:** the client lists the languages it reads, ranked by weight: `Accept-Language: bg-BG, bg;q=0.9, en;q=0.8`. `q` is a weight from 0 to 1 (1 when left out), and the server answers in the best-weighted language it has. We support `en` and `bg`; anything else gets `en`.
+- **Why not parse it by hand:** a `header.split(',')[0]` gets the real cases wrong. The weight decides, not the position (`en;q=0.2, bg;q=0.9` means Bulgarian). A region matches its base language (`bg-BG` is `bg`). `q=0` means "never this one", and `*` means "anything". Express's `req.acceptsLanguages()`, built on the `negotiator` package, handles all of them, so no dependency is added.
+- **Where:** `negotiateLocale(req)` in `libs/http` (`i18n/`). The supported list is `localeSchema` in `libs/contracts`, with `en` first, because a request with no header gets the first one.
+- **The FE's part:** the browser fills the header from its own settings, not from the language picked on the site. The FE overwrites it with the UI's language on every API call, so the errors match the page.
+- **Where the translations live:** error titles are a table typed `Record<Locale, Record<ErrorCode, string>>`. It does what a message extractor (Angular's `extract-i18n`, i18next's extractor) does elsewhere: a new code or language fails the build until every title exists, and a removed one fails it until its leftovers go. An extractor could not help here anyway: it finds keys written in code, and the handler builds the key from the error's code at runtime. Not a database: these strings change with the code, so they belong in git and in review, and an error message must not depend on a database being up. A library (likely i18next) comes with M11, when emails bring real free text.
+
+**`Vary` and caches** (M4, localized errors PR)
+- **What:** a response header listing the request headers that changed the answer. `Vary: Accept-Language` says "the same URL gives a different body per language".
+- **What goes wrong without it:** caches between the server and the user (the browser cache, a CDN such as CloudFront, a proxy) store one answer per URL. A Bulgarian user fetches a URL first, the cache keeps the Bulgarian body, and every English user after them gets Bulgarian. The same happens with `Origin` for CORS responses.
+- **The trap:** `res.set('Vary', 'Accept-Language')` overwrites a `Vary` that another middleware already set (CORS sets `Vary: Origin`), and that cache bug comes back silently. `res.vary('Accept-Language')` appends instead. A test protects it.
+
 **`Retry-After`** (M4, rate limiting PR)
 - **What:** a response header, sent with `429 Too Many Requests` (and `503 Service Unavailable`), saying how many seconds to wait before trying again: `Retry-After: 42`.
 - **Gap it fills:** without it, a client can only guess, and the usual guess is to retry straight away, which adds load exactly when the server is refusing it. With it, the FE can show a countdown or disable the button, and well-behaved clients wait. Our own retry code (`libs/resilience`) respects it too.
