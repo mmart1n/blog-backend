@@ -14,6 +14,11 @@ export interface AppOptions {
    * logger without our redaction). Tests pass one that writes into an array, or a silent one.
    */
   logger: Logger;
+  /**
+   * What `/health/ready` and `/api/v1/health` test before answering "ok" (see
+   * `health.service.ts`). Optional: with none, the app counts as ready, which is right while the
+   * gateway depends on nothing. `main.ts` will pass a Redis check once the gateway uses Redis.
+   */
   readinessChecks?: readonly ReadinessCheck[];
 }
 
