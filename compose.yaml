@@ -130,6 +130,13 @@ services:
       # Same variable names as dev mode and prod, only the values differ (parity rule).
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # The site's address through the proxy, overridable from `.env`.
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost}
+      # `:-` gives an empty default, so compose does not warn when `.env` leaves it out.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      # Fixed, not from `.env`: in this mode the gateway is always behind exactly one proxy, our
+      # nginx. It is a fact of this compose file, like `PORT`, not a personal setting.
+      TRUST_PROXY_HOPS: '1'
       PORT: '3000'
     # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
     # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).

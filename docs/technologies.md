@@ -25,6 +25,7 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **What:** runtime validation with TypeScript types derived from the same schema.
 - **Gap it fills:** TypeScript types disappear at runtime, so they cannot check what arrives from outside. zod checks env vars, request bodies and events at the edge, and the static type comes for free.
 - **Where:** `libs/config` (env vars). Later: every request, response and event schema, and `openapi.json` generation (M7).
+- **Trap: checks keep running after one fails.** Checks on the same value (`.min()`, `.email()`, `.url()`, `.refine()`) all run, even when an earlier one has already failed, so zod can report every problem at once: `z.string().min(10).email()` on `'ab'` gives two issues, "too short" and "invalid email". zod stops early only when the base type is wrong (a number where a string was expected skips every string check), or when a check is marked `{ abort: true }`, which skips the checks after it. So **a `.refine()` must never assume the checks before it passed**: it can receive any string. Ours once did `new URL(value)` after `.url()`, and `example.com` made it throw, turning a typo in `.env` into a stack trace instead of a clear config error. `URL.parse(value)`, which returns `null` instead of throwing, keeps the refine safe on its own (`originSchema` in `libs/config`).
 
 ## Monorepo and tooling
 
