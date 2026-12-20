@@ -4,10 +4,11 @@ import {
   ERROR_DOCS_URL,
   ErrorCode,
   PROBLEM_CONTENT_TYPE,
+  type ValidationIssue,
 } from '@blog/contracts';
 import { correlationMiddleware, requestLogger } from '@blog/observability';
 import { captureLogger, UUID_V7_PATTERN } from '@blog/observability/testing';
-import { NotFoundError } from './app-error.ts';
+import { NotFoundError, ValidationError } from './app-error.ts';
 import { errorHandler, notFoundHandler } from './error-handler.ts';
 
 /** The fields of pino's standard error serializer that these tests read from the log line. */
@@ -21,6 +22,14 @@ interface BuildAppOptions {
   /** Registered after `errorHandler()`, to see what it passes on with `next(err)`. */
   afterErrorHandler?: ErrorRequestHandler;
 }
+
+// The issue the `/validation-error` route throws, and that its response must carry unchanged.
+const validationIssue: ValidationIssue = {
+  in: 'body',
+  pointer: '#/title',
+  code: 'too_small',
+  detail: 'Too short',
+};
 
 /**
  * A small Express app wired like the gateway: correlation, then the request logger, then the
@@ -69,6 +78,19 @@ function buildApp({
   app.get('/vary', (_req, res) => {
     res.vary('Origin');
     throw new Error('fails after another middleware set Vary');
+  });
+  app.get('/validation-error', () => {
+    throw new ValidationError([validationIssue]);
+  });
+  // Echoes a JSON body. The tiny limit lets a test go over it without sending a big body.
+  app.post('/json', express.json({ limit: '1kb' }), (req, res) => {
+    res.json(req.body);
+  });
+  // An error that happens to carry a `type` we do not handle (some libraries set one).
+  app.get('/typed-error', () => {
+    throw Object.assign(new Error('some library error'), {
+      type: 'constructor',
+    });
   });
 
   app.use(notFoundHandler());
@@ -153,6 +175,20 @@ describe('errorHandler', () => {
       const response = await request(app).get('/app-error');
 
       expect(response.body).not.toHaveProperty('instance');
+    });
+
+    // Protects the `instanceof ValidationError` check in `toProblem`: the list comes back exactly as
+    // thrown (no entry lost or added), and other errors get no `errors` field at all.
+    it('adds the errors list to a validation error, and only to it', async () => {
+      const { app } = buildApp();
+
+      const [validation, notFound] = await Promise.all([
+        request(app).get('/validation-error'),
+        request(app).get('/app-error'),
+      ]);
+
+      expect(validation.body.errors).toEqual([validationIssue]);
+      expect(notFound.body).not.toHaveProperty('errors');
     });
   });
 
@@ -256,6 +292,61 @@ describe('errorHandler', () => {
       const response = await request(app).get('/vary');
 
       expect(response.headers['vary']).toBe('Origin, Accept-Language');
+    });
+  });
+
+  // `express.json()` fails before any route runs and hands its error to the error handler. These
+  // are the client's mistakes, so they must get their 4xx, not the generic 500.
+  describe('body parser errors', () => {
+    // Sent as text with the JSON content type: supertest would encode an object correctly.
+    // `zqx` is an unquoted value, so this is not JSON. It is also a marker the next tests search
+    // for: Node's error message quotes a short body in full ('"{"a": zqx}" is not valid JSON'),
+    // and nothing else in a problem response could contain it by chance. (A trailing comma would
+    // be malformed too, but its message quotes nothing, so the leak test could never fail.)
+    const malformedJson = () =>
+      request(buildApp().app)
+        .post('/json')
+        .set('Content-Type', 'application/json')
+        .send('{"a": zqx}');
+
+    it('answers malformed JSON with 400 MALFORMED_JSON', async () => {
+      const response = await malformedJson();
+
+      expect(response.status).toBe(400);
+      expect(response.type).toBe(PROBLEM_CONTENT_TYPE);
+      expect(response.body.code).toBe(ErrorCode.MALFORMED_JSON);
+    });
+
+    // The parser's message quotes the client's input. Raw input must never be echoed back, so the
+    // response has no `detail` and no trace of the marker.
+    it('never sends the malformed input back', async () => {
+      const response = await malformedJson();
+
+      expect(response.body).not.toHaveProperty('detail');
+      expect(response.text).not.toContain('zqx');
+    });
+
+    // The cap that stops one huge request from filling the server's memory.
+    it('answers a body over the limit with 413 PAYLOAD_TOO_LARGE', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app)
+        .post('/json')
+        .send({ text: 'x'.repeat(2000) });
+
+      expect(response.status).toBe(413);
+      expect(response.body.code).toBe(ErrorCode.PAYLOAD_TOO_LARGE);
+    });
+
+    // Only the known parser errors are mapped. Protects the `Map` lookup: with a plain object,
+    // `type: 'constructor'` would find the inherited `Object` function and build a broken error.
+    it('answers an error with an unknown type as a 500', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/typed-error');
+
+      expect(response.status).toBe(500);
+      expect(response.body.code).toBe(ErrorCode.INTERNAL_ERROR);
     });
   });
 

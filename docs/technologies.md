@@ -176,6 +176,20 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **Gap it fills:** without one place that builds errors, every route invents its own shape, the FE needs a special case per endpoint, and a forgotten `try/catch` leaks a stack trace (which tells an attacker file paths and library versions).
 - **Where:** codes and the zod schema in `libs/contracts` (`errors/`); `AppError`, `errorHandler()` and `notFoundHandler()` in `libs/http`, registered last in each HTTP service.
 
+**Strict request validation and mass assignment** (M4, validation PR)
+- **What:** every body, query and path value is checked against a zod schema before a controller uses it, with `parseRequest(req, { body, query, params })` from `libs/http`. It returns the values parsed and typed, or answers `400 VALIDATION_FAILED` listing every wrong field (`docs/errors.md`), with zod's own messages in EN or BG.
+- **The attack it stops, mass assignment:** a client adds fields the form never had, `{ "title": "Hi", "role": "admin", "authorId": "someone-else" }`, hoping the server copies the whole body into the database. With a loose schema (`z.object`), unknown fields are dropped silently, and the danger comes back as soon as someone spreads `req.body` into a query. Strict schemas (`z.strictObject`) refuse them, so the client learns at once, and nothing unexpected gets past the edge (ADR 0006).
+- **Rules every schema follows:** `z.strictObject`, not `z.object`. For numbers in the query or path, `z.coerce.number()`: those values are always strings (`?page=2` is `'2'`).
+- **Why a function and not a middleware:** in Express 5, `req.query` is a read-only getter. The common Express 4 pattern, a middleware that replaces `req.query` with the parsed version, throws there. A function also returns the exact type of each schema's output, where a middleware would hand the data over through `req` and lose the type.
+- **Translated messages without our own strings:** zod 4 ships messages in many languages, Bulgarian included. `parseRequest` passes the one for the request's language to each parse. Not `z.config()`, which sets it for the whole process, while requests in different languages run at the same time.
+- **Where:** `libs/http`, `validation/parse-request.ts`. Shapes of the `errors` list in `libs/contracts`, ADR 0013.
+
+**JSON body size limit** (M4, validation PR)
+- **What:** `express.json({ limit: '100kb' })` in the gateway. A bigger body gets `413 PAYLOAD_TOO_LARGE`, and malformed JSON gets `400 MALFORMED_JSON`.
+- **What goes wrong without it:** the parser reads the whole body into memory before anything else runs. With no cap, a few requests with huge bodies use up the server's memory, a cheap denial of service. With the cap, it stops reading at 100 KB.
+- **The trap:** the parser's errors reach the error handler as plain errors with a `type` (`entity.parse.failed`, `entity.too.large`). An error handler that does not know them answers 500, although the client sent the bad body. Ours maps them to their 4xx, and never sends the parser's message back: for bad JSON it quotes the client's input.
+- **Where:** registered in `apps/gateway/src/app.ts`, after the correlation and logging middleware so rejected bodies are logged with an id; mapped in `libs/http`, `errors/error-handler.ts`.
+
 **Language negotiation with `Accept-Language`** (M4, localized errors PR)
 - **What:** the client lists the languages it reads, ranked by weight: `Accept-Language: bg-BG, bg;q=0.9, en;q=0.8`. `q` is a weight from 0 to 1 (1 when left out), and the server answers in the best-weighted language it has. We support `en` and `bg`; anything else gets `en`.
 - **Why not parse it by hand:** a `header.split(',')[0]` gets the real cases wrong. The weight decides, not the position (`en;q=0.2, bg;q=0.9` means Bulgarian). A region matches its base language (`bg-BG` is `bg`). `q=0` means "never this one", and `*` means "anything". Express's `req.acceptsLanguages()`, built on the `negotiator` package, handles all of them, so no dependency is added.

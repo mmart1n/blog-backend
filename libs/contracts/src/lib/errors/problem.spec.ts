@@ -28,6 +28,30 @@ describe('problemDetailsSchema', () => {
     );
   });
 
+  it('accepts a list of validation issues and keeps it', () => {
+    // A `VALIDATION_FAILED` response carries one entry per wrong field. The list must come through
+    // parsing intact: the FE reads every entry to show each message under its input.
+    const validationProblem = {
+      ...requiredFieldsOnly,
+      type: `${ERROR_DOCS_URL}#validation_failed`,
+      title: 'Invalid request',
+      status: 400,
+      code: 'VALIDATION_FAILED',
+      errors: [
+        {
+          in: 'body',
+          pointer: '#/title',
+          code: 'too_small',
+          detail: 'Too short',
+        },
+      ],
+    };
+
+    expect(problemDetailsSchema.parse(validationProblem)).toEqual(
+      validationProblem,
+    );
+  });
+
   it.each([200, 302, 600])(
     'rejects status %i, which is not an error status',
     (status) => {
@@ -57,15 +81,15 @@ describe('problemDetailsSchema', () => {
   });
 
   it('still reads a response with fields added later, and drops them', () => {
-    // Protects the contract rule "add, never remove": a later PR adds fields (here, the list of
-    // invalid fields of a validation error), and a client using this schema must keep working.
+    // Protects the contract rule "add, never remove": a later PR adds fields (here a made-up
+    // `retryAfter`), and a client using an older copy of this schema must keep working.
     // With `.strict()`, this response would be rejected. `parse` rather than `safeParse`: it
     // returns the data or throws, and a throw fails the test with zod's own explanation.
     const parsed = problemDetailsSchema.parse({
       ...validProblem,
-      errors: [{ field: 'title' }],
+      retryAfter: 42,
     });
 
-    expect(parsed).not.toHaveProperty('errors');
+    expect(parsed).not.toHaveProperty('retryAfter');
   });
 });

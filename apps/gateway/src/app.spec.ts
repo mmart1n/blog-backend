@@ -127,3 +127,42 @@ describe('gateway errors', () => {
     expect(res.body.instance).toBe(`urn:uuid:${res.headers['x-request-id']}`);
   });
 });
+
+// The library tests (libs/http) cover how each body error is answered. These prove the gateway
+// registered the parser with its limit, inside the correlation context. The parser runs before
+// routing, so any URL works, even one with no route: the body is rejected before a 404 could be.
+describe('gateway JSON bodies', () => {
+  // Malformed JSON is the client's mistake: 400, not a 500.
+  it('answers malformed JSON with 400 MALFORMED_JSON', async () => {
+    const res = await request(buildApp())
+      .post('/api/v1/anything')
+      .set('Content-Type', 'application/json')
+      .send('{"a": zqx}');
+
+    expect(res.status).toBe(400);
+    expect(res.type).toBe('application/problem+json');
+    expect(res.body.code).toBe('MALFORMED_JSON');
+    expect(res.body.instance).toBe(`urn:uuid:${res.headers['x-request-id']}`);
+  });
+
+  // The 100 KB cap (ADR 0006): just over it is refused, before the body is read in full.
+  it('answers a body over 100 KB with 413 PAYLOAD_TOO_LARGE', async () => {
+    const res = await request(buildApp())
+      .post('/api/v1/anything')
+      .send({ text: 'x'.repeat(100 * 1024) });
+
+    expect(res.status).toBe(413);
+    expect(res.body.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  // The other side of the limit: a normal body is parsed, and the request goes on to routing.
+  // With no route at this URL, that means our 404, which proves the parser let it through.
+  it('lets a body under the limit through to routing', async () => {
+    const res = await request(buildApp())
+      .post('/api/v1/anything')
+      .send({ text: 'x'.repeat(1024) });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('ROUTE_NOT_FOUND');
+  });
+});

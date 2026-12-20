@@ -17,6 +17,13 @@ export const errorCodeSchema = z.enum([
   // Anything unexpected on our side. The client never learns what went wrong (that could leak
   // internals); the real error is in the log, findable by the problem's `instance`.
   'INTERNAL_ERROR',
+  // A body, query or path value broke its schema: missing, wrong type, out of range, or a field
+  // the endpoint does not accept. The problem's `errors` list says which field and why.
+  'VALIDATION_FAILED',
+  // The body claims to be JSON but cannot be parsed (a missing quote, a trailing comma).
+  'MALFORMED_JSON',
+  // The body is over the size limit. Rejected before it is read into memory in full.
+  'PAYLOAD_TOO_LARGE',
 ]);
 
 /**
