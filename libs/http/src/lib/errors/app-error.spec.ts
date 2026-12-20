@@ -1,5 +1,10 @@
-import { ErrorCode } from '@blog/contracts';
-import { AppError, type AppErrorOptions, NotFoundError } from './app-error.ts';
+import { ErrorCode, type ValidationIssue } from '@blog/contracts';
+import {
+  AppError,
+  type AppErrorOptions,
+  NotFoundError,
+  ValidationError,
+} from './app-error.ts';
 
 /**
  * An `AppError` with fixed defaults, so each test passes only the option it is about:
@@ -61,6 +66,27 @@ describe('NotFoundError', () => {
   it('is an AppError, so the error middleware recognises it', () => {
     // The middleware decides "safe to show the client" by exactly this check. A subclass that
     // were not an AppError would be answered as a generic 500.
+    expect(error).toBeInstanceOf(AppError);
+  });
+});
+
+describe('ValidationError', () => {
+  // One instance for all tests, as for NotFoundError: its fields are `readonly`.
+  const issues: ValidationIssue[] = [
+    { in: 'body', pointer: '#/title', code: 'too_small', detail: 'Too short' },
+  ];
+  const error = new ValidationError(issues);
+
+  it('is a 400 VALIDATION_FAILED that keeps its issues', () => {
+    // The status and code are fixed by the class; the issues are what the response's `errors`
+    // list is built from, so losing them would send a 400 that names no field.
+    expect(error.status).toBe(400);
+    expect(error.code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(error.issues).toEqual(issues);
+  });
+
+  it('is an AppError, so the error middleware recognises it', () => {
+    // Otherwise a validation failure would be answered as a generic 500.
     expect(error).toBeInstanceOf(AppError);
   });
 });

@@ -1,4 +1,4 @@
-import type { ErrorCode } from '@blog/contracts';
+import { ErrorCode, type ValidationIssue } from '@blog/contracts';
 
 export interface AppErrorOptions {
   /** The HTTP status the client gets, for example 404. Always 4xx or 5xx. */
@@ -66,5 +66,19 @@ export class AppError extends Error {
 export class NotFoundError extends AppError {
   constructor(code: ErrorCode, detail?: string) {
     super({ status: 404, code, detail });
+  }
+}
+
+/**
+ * The request broke its schema: thrown by `parseRequest`, answered as 400 `VALIDATION_FAILED`.
+ * It carries one issue per wrong field, which the error middleware sends as the problem's
+ * `errors` list, so the client learns which fields are wrong and why, all in one answer.
+ */
+export class ValidationError extends AppError {
+  readonly issues: ValidationIssue[];
+
+  constructor(issues: ValidationIssue[]) {
+    super({ status: 400, code: ErrorCode.VALIDATION_FAILED });
+    this.issues = issues;
   }
 }

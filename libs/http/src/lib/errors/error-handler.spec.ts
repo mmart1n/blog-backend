@@ -4,10 +4,11 @@ import {
   ERROR_DOCS_URL,
   ErrorCode,
   PROBLEM_CONTENT_TYPE,
+  type ValidationIssue,
 } from '@blog/contracts';
 import { correlationMiddleware, requestLogger } from '@blog/observability';
 import { captureLogger, UUID_V7_PATTERN } from '@blog/observability/testing';
-import { NotFoundError } from './app-error.ts';
+import { NotFoundError, ValidationError } from './app-error.ts';
 import { errorHandler, notFoundHandler } from './error-handler.ts';
 
 /** The fields of pino's standard error serializer that these tests read from the log line. */
@@ -21,6 +22,14 @@ interface BuildAppOptions {
   /** Registered after `errorHandler()`, to see what it passes on with `next(err)`. */
   afterErrorHandler?: ErrorRequestHandler;
 }
+
+// The issue the `/validation-error` route throws, and that its response must carry unchanged.
+const validationIssue: ValidationIssue = {
+  in: 'body',
+  pointer: '#/title',
+  code: 'too_small',
+  detail: 'Too short',
+};
 
 /**
  * A small Express app wired like the gateway: correlation, then the request logger, then the
@@ -69,6 +78,9 @@ function buildApp({
   app.get('/vary', (_req, res) => {
     res.vary('Origin');
     throw new Error('fails after another middleware set Vary');
+  });
+  app.get('/validation-error', () => {
+    throw new ValidationError([validationIssue]);
   });
 
   app.use(notFoundHandler());
@@ -153,6 +165,20 @@ describe('errorHandler', () => {
       const response = await request(app).get('/app-error');
 
       expect(response.body).not.toHaveProperty('instance');
+    });
+
+    // Protects the `instanceof ValidationError` check in `toProblem`: the list comes back exactly as
+    // thrown (no entry lost or added), and other errors get no `errors` field at all.
+    it('adds the errors list to a validation error, and only to it', async () => {
+      const { app } = buildApp();
+
+      const [validation, notFound] = await Promise.all([
+        request(app).get('/validation-error'),
+        request(app).get('/app-error'),
+      ]);
+
+      expect(validation.body.errors).toEqual([validationIssue]);
+      expect(notFound.body).not.toHaveProperty('errors');
     });
   });
 

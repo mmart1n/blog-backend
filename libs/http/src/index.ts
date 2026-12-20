@@ -1,3 +1,4 @@
 export * from './lib/errors/app-error.ts';
 export * from './lib/errors/error-handler.ts';
 export * from './lib/i18n/negotiate-locale.ts';
+export * from './lib/validation/parse-request.ts';

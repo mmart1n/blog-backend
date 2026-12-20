@@ -7,7 +7,7 @@ import {
   type ProblemDetails,
 } from '@blog/contracts';
 import { getCorrelationId } from '@blog/observability';
-import { AppError, NotFoundError } from './app-error.ts';
+import { AppError, NotFoundError, ValidationError } from './app-error.ts';
 import { ERROR_TITLES } from './error-titles.ts';
 import { negotiateLocale } from '../i18n/negotiate-locale.ts';
 
@@ -39,6 +39,8 @@ function toProblem(error: AppError, locale: Locale): ProblemDetails {
     // Outside a request (no correlation id) we leave `instance` out rather than send
     // "urn:uuid:undefined". `undefined` fields are dropped by `res.json`, as is an empty `detail`.
     instance: correlationId ? `urn:uuid:${correlationId}` : undefined,
+    // Only a validation error lists its wrong fields; every other error leaves the field out.
+    errors: error instanceof ValidationError ? error.issues : undefined,
   };
 }
 
