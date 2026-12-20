@@ -58,6 +58,8 @@ A body, query or path value broke the endpoint's rules: a field is missing, has 
 
 Unknown fields are always refused (`unrecognized_keys`), so a request cannot set fields the endpoint does not expect, such as `role`. Fix the listed fields and send the request again.
 
+A pagination cursor that was changed or made up is reported here too, as one entry `{ "in": "query", "pointer": "#/cursor", "code": "custom" }`. Drop the cursor and load the list from the start.
+
 ## MALFORMED_JSON
 
 **Status:** 400
