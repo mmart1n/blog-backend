@@ -71,3 +71,11 @@ The body was sent as `application/json` but is not valid JSON: a missing quote, 
 **Status:** 413
 
 The body is larger than the API accepts (100 KB for JSON). The server stops reading at the limit, so nothing in it was processed. Send a smaller body.
+
+## ORIGIN_NOT_ALLOWED
+
+**Status:** 403
+
+A write (`POST`, `PUT`, `PATCH`, `DELETE`) did not come from an allowed site. Every write must carry an `Origin` header naming the site's own address or one of the configured CORS origins; a missing header is refused too. This is the defence against cross-site request forgery (CSRF): another site cannot make a visitor's browser change anything here. Reads (`GET`) are not affected. Nothing was changed.
+
+Browsers add the header by themselves, so the site's own pages never get this error. Tools such as Postman and curl do not: add `Origin: https://localhost` (locally) to their writes.

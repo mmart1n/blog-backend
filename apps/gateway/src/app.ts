@@ -5,7 +5,11 @@ import {
   requestLogger,
   type Logger,
 } from '@blog/observability';
-import { errorHandler, notFoundHandler } from '@blog/http';
+import {
+  errorHandler,
+  notFoundHandler,
+  requireAllowedOrigin,
+} from '@blog/http';
 import { probeRoutes, publicHealthRoutes } from './health/health.routes.ts';
 import type { ReadinessCheck } from './health/health.service.ts';
 
@@ -26,6 +30,12 @@ export interface AppOptions {
    * logger without our redaction). Tests pass one that writes into an array, or a silent one.
    */
   logger: Logger;
+  /**
+   * Origins allowed to send writes (the CSRF check): the site's own origin plus any CORS origins.
+   * Required, like `logger`: every caller has to say which origins it means, so none can build an
+   * app that forgot the list.
+   */
+  allowedOrigins: readonly string[];
   /**
    * What `/health/ready` and `/api/v1/health` test before answering "ok" (see
    * `health.service.ts`). Optional: with none, the app counts as ready, which is right while the
@@ -65,6 +75,11 @@ export function createApp(options: AppOptions): Express {
   //    Being this early, it also records requests that later middleware rejects.
   app.use(correlationMiddleware());
   app.use(requestLogger(options.logger));
+
+  // The CSRF check for writes. After the two above, so a refused request has a correlation id and a
+  // log line. Before the JSON parser, so a forged request is refused without spending time and
+  // memory parsing its body.
+  app.use(requireAllowedOrigin(options.allowedOrigins));
 
   // Parses JSON bodies into `req.body`, before the routes so every route gets it parsed. After the
   // two above, so a rejected body (malformed JSON 400, too large 413) still has a correlation id

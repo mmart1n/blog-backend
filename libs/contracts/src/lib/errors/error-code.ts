@@ -24,6 +24,9 @@ export const errorCodeSchema = z.enum([
   'MALFORMED_JSON',
   // The body is over the size limit. Rejected before it is read into memory in full.
   'PAYLOAD_TOO_LARGE',
+  // A write (POST, PUT, PATCH, DELETE) came without an `Origin` on the allowlist: the CSRF defence.
+  // Our own FE never gets it; a forged request from another site always does.
+  'ORIGIN_NOT_ALLOWED',
 ]);
 
 /**

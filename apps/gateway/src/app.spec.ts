@@ -14,9 +14,14 @@ const silentLogger = createLogger({
   pretty: false,
 });
 
+// The site's own origin in these tests. Every write must send it, or the CSRF check refuses it
+// before the test reaches what it is about.
+const TEST_ORIGIN = 'https://localhost';
+
 const buildApp = (options: Partial<AppOptions> = {}) =>
   createApp({
     logger: silentLogger,
+    allowedOrigins: [TEST_ORIGIN],
     ...options,
   });
 
@@ -75,7 +80,7 @@ describe('gateway request logging', () => {
   const { logger, lines, onlyLine, clear } = captureLogger({
     service: 'gateway',
   });
-  const app = createApp({ logger });
+  const app = createApp({ logger, allowedOrigins: [TEST_ORIGIN] });
 
   beforeEach(() => {
     clear();
@@ -136,6 +141,7 @@ describe('gateway JSON bodies', () => {
   it('answers malformed JSON with 400 MALFORMED_JSON', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{"a": zqx}');
 
@@ -149,6 +155,7 @@ describe('gateway JSON bodies', () => {
   it('answers a body over 100 KB with 413 PAYLOAD_TOO_LARGE', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .send({ text: 'x'.repeat(100 * 1024) });
 
     expect(res.status).toBe(413);
@@ -160,6 +167,7 @@ describe('gateway JSON bodies', () => {
   it('lets a body under the limit through to routing', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .send({ text: 'x'.repeat(1024) });
 
     expect(res.status).toBe(404);
@@ -194,5 +202,22 @@ describe('gateway trusted proxies', () => {
 
   it('trusts exactly the configured number of proxies', () => {
     expect(buildApp({ trustProxyHops: 1 }).get('trust proxy')).toBe(1);
+  });
+});
+
+// The library tests (libs/http) cover every origin case. This proves the gateway registered the
+// check, and before the JSON parser.
+describe('gateway origin check', () => {
+  // Broken JSON from another site: if the parser ran first, the answer would be 400
+  // MALFORMED_JSON. 403 proves the forged request is refused before its body is even parsed.
+  it('refuses a forged write before parsing its body', async () => {
+    const res = await request(buildApp())
+      .post('/api/v1/anything')
+      .set('Origin', 'https://evil.com')
+      .set('Content-Type', 'application/json')
+      .send('{"a": zqx}');
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
   });
 });
