@@ -65,36 +65,31 @@ const BODY_PARSER_ERRORS: ReadonlyMap<
 ]);
 
 /**
- * A type guard: when it returns true, TypeScript treats `err` as `{ type: string }` in the code
- * that follows, so `err.type` can be read without a cast. `err` is `unknown` (anything can be
- * thrown), so every step is checked: an object, not null, with a string `type`.
- *
- * It does not recognize a body parser error by itself: `{ type: 'banana' }` passes too. That is
- * done by the exact lookup in `BODY_PARSER_ERRORS` right after it, which only knows the parser's
- * documented `type` values.
+ * A type guard: when it returns true, TypeScript treats `value` as `{ type: string }` in the code
+ * that follows, so `value.type` can be read without a cast.
  */
-function isObjectWithStringType(err: unknown): err is { type: string } {
+function isObjectWithStringType(value: unknown): value is { type: string } {
   return (
-    typeof err === 'object' &&
-    err !== null &&
-    'type' in err &&
-    typeof err.type === 'string'
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string'
   );
 }
 
-/**
- * Our `AppError` for a body parser error from the table above, or `undefined` for anything else.
- *
- * No `detail`: for bad JSON the parser's message quotes part of the client's input
- * (`Unexpected token 'x', "{x" is not valid JSON`). Raw input and library messages never go back
- * to the client, and they would not be translated anyway. The original stays as `cause`.
- */
+/** Our `AppError` for a body parser error from the table above, or `undefined` for anything else. */
 function fromBodyParserError(err: unknown): AppError | undefined {
   if (!isObjectWithStringType(err)) {
     return undefined;
   }
 
+  // The exact lookup is what recognizes a parser error: any other `type`, say `'banana'`,
+  // is not in the table and falls through to the generic 500.
   const known = BODY_PARSER_ERRORS.get(err.type);
+
+  // No `detail`: for bad JSON the parser's message quotes the client's input
+  // (`Unexpected token 'x', "{x" is not valid JSON`), and it could not be translated anyway.
+  // The original stays as `cause`, for the logs only.
   return known ? new AppError({ ...known, cause: err }) : undefined;
 }
 
