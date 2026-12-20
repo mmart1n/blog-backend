@@ -45,6 +45,56 @@ function toProblem(error: AppError, locale: Locale): ProblemDetails {
 }
 
 /**
+ * The body parser errors we answer ourselves, by their `type`. `express.json()` reads the body
+ * before any route runs, and on failure calls `next(err)` with an error carrying a `type` string.
+ * Without this table they would end as 500s, although the client sent the bad body.
+ *
+ * A `Map`, not a plain object: a plain object also "has" every key it inherits from
+ * `Object.prototype`, so a lookup for `type: 'constructor'` would find a function instead of
+ * nothing. A `Map` holds only the entries put in it.
+ */
+const BODY_PARSER_ERRORS: ReadonlyMap<
+  string,
+  { status: number; code: ErrorCode }
+> = new Map([
+  // The body says it is JSON but does not parse: a missing quote, a trailing comma.
+  ['entity.parse.failed', { status: 400, code: ErrorCode.MALFORMED_JSON }],
+  // The body is over the `limit` given to `express.json()`. The parser stops reading at the
+  // limit, so an attacker cannot fill the server's memory with one huge request.
+  ['entity.too.large', { status: 413, code: ErrorCode.PAYLOAD_TOO_LARGE }],
+]);
+
+/**
+ * A type guard: when it returns true, TypeScript treats `err` as `{ type: string }` in the code
+ * that follows, so `err.type` can be read without a cast. `err` is `unknown` (anything can be
+ * thrown), so every step is checked: an object, not null, with a string `type`.
+ */
+function isBodyParserError(err: unknown): err is { type: string } {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'type' in err &&
+    typeof err.type === 'string'
+  );
+}
+
+/**
+ * Our `AppError` for a body parser error from the table above, or `undefined` for anything else.
+ *
+ * No `detail`: for bad JSON the parser's message quotes part of the client's input
+ * (`Unexpected token 'x', "{x" is not valid JSON`). Raw input and library messages never go back
+ * to the client, and they would not be translated anyway. The original stays as `cause`.
+ */
+function fromBodyParserError(err: unknown): AppError | undefined {
+  if (!isBodyParserError(err)) {
+    return undefined;
+  }
+
+  const known = BODY_PARSER_ERRORS.get(err.type);
+  return known ? new AppError({ ...known, cause: err }) : undefined;
+}
+
+/**
  * Mount after every route: a request that reaches it matched nothing.
  *
  * It does not answer itself; it hands a `NotFoundError` to the error handler, so every error
@@ -79,14 +129,17 @@ export function errorHandler(): ErrorRequestHandler {
     // Our own errors are safe to show: we wrote their code and detail for the client.
     // Anything else (a bug, a driver error) becomes a generic 500 with no detail, because its
     // message can leak internals: SQL, file paths, hostnames. The original stays as `cause`.
+    // Errors from Express's own body parser are the client's fault too, so they get their 4xx
+    // answer instead of falling through to the generic 500.
     const error =
       err instanceof AppError
         ? err
-        : new AppError({
+        : (fromBodyParserError(err) ??
+          new AppError({
             status: 500,
             code: ErrorCode.INTERNAL_ERROR,
             cause: err,
-          });
+          }));
 
     // "Log once": we do not write our own log line. pino-http already writes one line per
     // request, and when `res.err` is set it attaches that error, with its stack, to that line.
