@@ -18,8 +18,10 @@ const logger = createLogger({
 const server = createApp({
   logger,
   trustProxyHops: config.TRUST_PROXY_HOPS,
-  // Our own site first, then any other site allowed to call the API.
+  // Who may send writes: our own site first, then any other site allowed to call the API.
   allowedOrigins: [config.PUBLIC_ORIGIN, ...config.CORS_ALLOWED_ORIGINS],
+  // Who may read answers from another origin: only the other sites.
+  corsOrigins: config.CORS_ALLOWED_ORIGINS,
 }).listen(config.PORT, () => {
   // The data goes in the object and the message stays a fixed text. Every start then logs the same
   // message, so you can search for it, and filter by `port` or `env` as fields.

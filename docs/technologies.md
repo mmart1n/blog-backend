@@ -193,6 +193,11 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **The trap:** the parser's errors reach the error handler as plain errors with a `type` (`entity.parse.failed`, `entity.too.large`). An error handler that does not know them answers 500, although the client sent the bad body. Ours maps them to their 4xx, and never sends the parser's message back: for bad JSON it quotes the client's input.
 - **Where:** registered in `apps/gateway/src/app.ts`, after the correlation and logging middleware so rejected bodies are logged with an id; mapped in `libs/http`, `errors/error-handler.ts`.
 
+**CORS and the `Origin` check, and why WebSockets need the check** (M4, edge security PR; M13)
+- **Two different jobs:** CORS decides which *other* sites may **read** our responses in a browser. The `Origin` check (`requireAllowedOrigin` in `libs/http`) decides who may **send** a write at all. CORS never stops a request from being sent, so it is no defence against CSRF; the `Origin` check is.
+- **Where each one lives:** CORS only in the gateway, because it is the only service that answers HTTP requests from browsers.
+- **WebSockets are not covered by CORS at all.** `notifications` (M13) also faces browsers, but over WebSocket, and browsers do not apply CORS to WebSockets: any page on any site can open a WebSocket to any server, and the browser sends our cookies along. Without a check, a malicious page could open a connection as the logged-in visitor and receive their live notifications (cross-site WebSocket hijacking). So the handshake checks `Origin` with the same `isAllowedOrigin` function: there, the `Origin` check is the **only** protection.
+
 **Page and cursor pagination** (M4, pagination PR)
 - **What:** two ways to hand out a long list in slices.
   - **Pages** (posts): the client asks for `?page=3&pageSize=20`, the server answers with that slice and the totals, `{ data, meta: { page, pageSize, totalItems, totalPages } }`. Readers get page numbers ("page 3 of 7"), and the FE can jump to any page.

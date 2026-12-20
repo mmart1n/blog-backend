@@ -22,6 +22,7 @@ const buildApp = (options: Partial<AppOptions> = {}) =>
   createApp({
     logger: silentLogger,
     allowedOrigins: [TEST_ORIGIN],
+    corsOrigins: [],
     ...options,
   });
 
@@ -80,7 +81,11 @@ describe('gateway request logging', () => {
   const { logger, lines, onlyLine, clear } = captureLogger({
     service: 'gateway',
   });
-  const app = createApp({ logger, allowedOrigins: [TEST_ORIGIN] });
+  const app = createApp({
+    logger,
+    allowedOrigins: [TEST_ORIGIN],
+    corsOrigins: [],
+  });
 
   beforeEach(() => {
     clear();
@@ -219,5 +224,65 @@ describe('gateway origin check', () => {
 
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
+  });
+});
+
+// The `cors` package's own tests cover the protocol. These prove the gateway configured it:
+// only listed sites, with cookies, and the headers our FE needs.
+describe('gateway CORS', () => {
+  const LISTED = 'https://admin.example.com';
+  const app = buildApp({
+    allowedOrigins: [TEST_ORIGIN, LISTED],
+    corsOrigins: [LISTED],
+  });
+
+  // The header names exactly the asking site (one origin, never a joined list), and cookies are
+  // allowed, which the M5 session needs.
+  it('lets a listed site read the answer, with cookies', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['access-control-allow-origin']).toBe(LISTED);
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  // CORS refuses by saying nothing: the request still runs (a read changes nothing), but without
+  // this header the browser hides the answer from the other site's page.
+  it('gives another site no CORS headers, so its browser hides the answer', async () => {
+    const res = await request(app)
+      .get('/api/v1/health')
+      .set('Origin', 'https://evil.com');
+
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  // `Access-Control-Request-Method` is what makes an OPTIONS request a preflight. `cors` answers it
+  // itself, so it never reaches the Origin check or the 404 handler.
+  it('answers a preflight from a listed site with 204', async () => {
+    const res = await request(app)
+      .options('/api/v1/anything')
+      .set('Origin', LISTED)
+      .set('Access-Control-Request-Method', 'POST');
+
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe(LISTED);
+  });
+
+  // Without it, a cross-origin page cannot read the correlation id it should show with an error.
+  it('lets a listed site read X-Request-Id', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['access-control-expose-headers']).toContain(
+      'X-Request-Id',
+    );
+  });
+
+  // The answer depends on who asks, so a cache (the browser's, a CDN) must keep one copy per site.
+  // Without `Vary`, it keeps one per URL: after evil.com asks first, the listed site gets the stored
+  // copy without its header, and its browser blocks the answer. Listed sites would break at random,
+  // depending on who asked first.
+  it('adds Vary: Origin, so caches keep one answer per site', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['vary']).toContain('Origin');
   });
 });

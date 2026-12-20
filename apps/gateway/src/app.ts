@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import cors from 'cors';
 import {
   correlationMiddleware,
   requestLogger,
@@ -36,6 +37,12 @@ export interface AppOptions {
    * app that forgot the list.
    */
   allowedOrigins: readonly string[];
+  /**
+   * Other sites whose pages may call the API and read the answers (CORS): `CORS_ALLOWED_ORIGINS`.
+   * Not the site's own origin: same-origin requests ignore CORS. Required, like `allowedOrigins`;
+   * an empty list means no other site may.
+   */
+  corsOrigins: readonly string[];
   /**
    * What `/health/ready` and `/api/v1/health` test before answering "ok" (see
    * `health.service.ts`). Optional: with none, the app counts as ready, which is right while the
@@ -75,6 +82,31 @@ export function createApp(options: AppOptions): Express {
   //    Being this early, it also records requests that later middleware rejects.
   app.use(correlationMiddleware());
   app.use(requestLogger(options.logger));
+
+  // CORS: which other sites' pages may read our answers. A browser shows a page a response from
+  // another origin only if the response names that origin in `Access-Control-Allow-Origin`; before
+  // some requests (JSON bodies, custom headers) it first asks with a preflight `OPTIONS`, which
+  // this middleware answers itself (204). It refuses nothing: a site not on the list simply gets
+  // no CORS headers, and the browser hides the answer from it. Stopping writes is the job of the
+  // Origin check below. Before it, so even its 403 carries CORS headers and an allowed site can
+  // read the error.
+  app.use(
+    cors({
+      // An array, not a joined string: `cors` then echoes back the one matching origin (the
+      // header may name only one) and adds `Vary: Origin`, because the answer depends on who asks.
+      // A copy, because `cors` wants a mutable array.
+      origin: [...options.corsOrigins],
+      // Cookies cross-origin, for the M5 session. Browsers refuse this together with `*` ("any
+      // site may read the logged-in user's data"), which is why the list is always explicit.
+      credentials: true,
+      // The request headers a listed site's FE may send. By default `cors` allows whatever the
+      // preflight asks for; a list keeps it to what the API reads.
+      allowedHeaders: ['Content-Type', 'Accept-Language', 'X-CSRF-Token'],
+      // Response headers a cross-origin page may read beyond the few basic ones, so its FE can
+      // show the correlation id in an error message.
+      exposedHeaders: ['X-Request-Id'],
+    }),
+  );
 
   // The CSRF check for writes. After the two above, so a refused request has a correlation id and a
   // log line. Before the JSON parser, so a forged request is refused without spending time and
