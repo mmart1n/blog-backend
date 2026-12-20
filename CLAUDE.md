@@ -29,7 +29,7 @@ Services (Express), each in `apps/<name>` (ADR 0005):
 
 Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
-Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers), `testing` (Testcontainers helpers).
+Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check), `testing` (Testcontainers helpers).
 
 Communication rules:
 - Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
@@ -90,7 +90,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
-- Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`). Wipe data: `docker compose down --volumes`
+- Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`). Wipe data: `docker compose down --volumes`
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)

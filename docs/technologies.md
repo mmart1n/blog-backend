@@ -29,6 +29,16 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 - **Where:** `libs/config` (env vars). Later: every request, response and event schema, and `openapi.json` generation (M7).
 - **Trap: checks keep running after one fails.** Checks on the same value (`.min()`, `.email()`, `.url()`, `.refine()`) all run, even when an earlier one has already failed, so zod can report every problem at once: `z.string().min(10).email()` on `'ab'` gives two issues, "too short" and "invalid email". zod stops early only when the base type is wrong (a number where a string was expected skips every string check), or when a check is marked `{ abort: true }`, which skips the checks after it. So **a `.refine()` must never assume the checks before it passed**: it can receive any string. Ours once did `new URL(value)` after `.url()`, and `example.com` made it throw, turning a typo in `.env` into a stack trace instead of a clear config error. `URL.parse(value)`, which returns `null` instead of throwing, keeps the refine safe on its own (`originSchema` in `libs/config`).
 
+**helmet**
+- **What:** Express middleware that sets security headers on every response.
+- **Gap it fills:** browsers have protections that are off unless the server asks for them, and Express asks for none. The main ones helmet turns on:
+  - `X-Content-Type-Options: nosniff`: the browser must not guess that a JSON answer is HTML or a script, which could otherwise run attacker text as code.
+  - `Strict-Transport-Security`: after one HTTPS visit, the browser refuses plain HTTP to this site for a year, so a network attacker cannot downgrade the connection.
+  - `Content-Security-Policy`: a strict list of where scripts and styles may load from, which limits what injected HTML can do.
+  - `X-Frame-Options` / `frame-ancestors`: other sites cannot show ours in a hidden frame (clickjacking).
+  - It also removes `X-Powered-By: Express`, which tells attackers what we run and which known bugs to try.
+- **Where:** first middleware in the gateway, so every response carries the headers, errors included. Swagger UI (M7) will need a looser `Content-Security-Policy` on its own route.
+
 ## Monorepo and tooling
 
 **Nx**
@@ -195,7 +205,16 @@ The last section, [Production patterns](#production-patterns), explains techniqu
 
 **CORS and the `Origin` check, and why WebSockets need the check** (M4, edge security PR; M13)
 - **Two different jobs:** CORS decides which *other* sites may **read** our responses in a browser. The `Origin` check (`requireAllowedOrigin` in `libs/http`) decides who may **send** a write at all. CORS never stops a request from being sent, so it is no defence against CSRF; the `Origin` check is.
+- **How the `Origin` check decides:** browsers add `Origin` to writes, naming the site that made them, and a page cannot change it. A write (`POST`, `PUT`, `PATCH`, `DELETE`, and any method not on the safe list `GET`, `HEAD`, `OPTIONS`) passes only if its `Origin` is exactly on the allowlist (`PUBLIC_ORIGIN` plus `CORS_ALLOWED_ORIGINS`); otherwise `403 ORIGIN_NOT_ALLOWED`. Exact match, because "starts with" lets `https://localhost.evil.com` through. A missing header is refused too (ADR 0015), so Postman and curl need `Origin: https://localhost` on writes. An empty list refuses every write: the check fails closed, so a config mistake is loud instead of a silent hole. It also covers login CSRF, where there is no session yet for the M5 token check to protect.
 - **Where each one lives:** CORS only in the gateway, because it is the only service that answers HTTP requests from browsers.
+- **How CORS works:** a browser shows a page a response from another origin only if the response names that origin in `Access-Control-Allow-Origin`. Before some requests (a JSON body, a custom header) it first sends a preflight `OPTIONS` asking "may I?". A site not on the list is not refused with an error: it gets no CORS headers, and its browser hides the answer. Our own FE is on the same origin as the API, so CORS never applies to it; the list (`CORS_ALLOWED_ORIGINS`, empty by default) is only for other sites.
+- **The gateway's settings (the `cors` package):**
+  - **The list is passed as an array,** so `cors` echoes back the one matching origin and adds `Vary: Origin`. A joined string would be sent as is on every response: invalid with two origins (the header may name only one), and with one origin it would name that site even in answers to every other site.
+  - **Credentials on,** so cookies work cross-origin (the M5 session). Browsers refuse cookies together with `Access-Control-Allow-Origin: *` ("any site may read the logged-in user's data"), which is why the list is always explicit.
+  - **`X-Request-Id` exposed:** a cross-origin page can only read a few basic response headers unless the server lists more, and the FE needs the correlation id for error messages.
+  - **Allowed request headers listed** (`Content-Type`, `Accept-Language`, `X-CSRF-Token`) instead of allowing whatever a preflight asks for.
+  - **Registered before the `Origin` check,** so its 403 also carries CORS headers and an allowed site can read the error.
+- **`Vary: Origin` and caches:** a cache keeps one answer per URL unless `Vary` says otherwise. Without it, after evil.com asks first, a listed site gets the stored copy without its header, and its browser blocks the answer: listed sites break at random. `cors` appends to `Vary`, like our error handler, so `Vary: Origin, Accept-Language` survives both.
 - **WebSockets are not covered by CORS at all.** `notifications` (M13) also faces browsers, but over WebSocket, and browsers do not apply CORS to WebSockets: any page on any site can open a WebSocket to any server, and the browser sends our cookies along. Without a check, a malicious page could open a connection as the logged-in visitor and receive their live notifications (cross-site WebSocket hijacking). So the handshake checks `Origin` with the same `isAllowedOrigin` function: there, the `Origin` check is the **only** protection.
 
 **Page and cursor pagination** (M4, pagination PR)
@@ -235,7 +254,9 @@ Three settings on Node's HTTP server decide how long a connection or a request m
 - **What goes wrong:**
   - **`trust proxy` off:** every user shares nginx's IP, so they all share one counter. One busy user rate-limits everyone.
   - **`trust proxy = true` (trust all):** Express takes the leftmost `X-Forwarded-For` entry, which the client wrote itself. An attacker sends a new fake IP with each request, gets a fresh limit every time, and can brute-force login without limit.
-- **The fix:** trust exactly the number of proxy hops we run, from config. Locally that is 1, because nginx overwrites the header with the real peer address. This is why rate limiting depends on the edge security PR. The hop count changes with the hosting choice at M14: a Cloudflare Tunnel or a CloudFront + ALB setup adds hops. A test sends a spoofed `X-Forwarded-For` and checks that the limit still applies.
+- **The fix:** trust exactly the number of proxy hops we run: `TRUST_PROXY_HOPS`, passed to `app.set('trust proxy', n)` in the gateway (edge security PR). Locally that is 1, because nginx overwrites the header with the real peer address; `compose.yaml` fixes it at 1 for `npm run stack`. The hop count changes with the hosting choice at M14: a Cloudflare Tunnel or a CloudFront + ALB setup adds hops.
+- **Why the default is 0:** the two mistakes are not equal. Trusting a proxy that is not there lets anyone fake their IP; not trusting one that is there only makes everyone share one counter. A forgotten setting should cause the harmless one (ADR 0015).
+- **Tests:** the edge security PR checks that the value reaches Express (`app.get('trust proxy')`). The rate limiting PR adds the end-to-end test: a spoofed `X-Forwarded-For` must not get a fresh limit.
 
 **Loading OpenTelemetry before the app** (M4, tracing PR)
 - **What:** OpenTelemetry's auto-instrumentation records a span for each request by patching `http` and `express` while they are being loaded.
