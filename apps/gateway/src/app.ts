@@ -1,4 +1,5 @@
 import express, { type Express } from 'express';
+import helmet from 'helmet';
 import {
   correlationMiddleware,
   requestLogger,
@@ -31,14 +32,33 @@ export interface AppOptions {
    * gateway depends on nothing. `main.ts` will pass a Redis check once the gateway uses Redis.
    */
   readinessChecks?: readonly ReadinessCheck[];
+  /**
+   * How many proxies in front of the gateway to trust for the client's IP (`TRUST_PROXY_HOPS`).
+   * Optional: 0, trust nobody, the safe value when unsure (see the gateway's config).
+   */
+  trustProxyHops?: number;
 }
 
 export function createApp(options: AppOptions): Express {
   const app = express();
-  // Don't advertise the framework: drops the default `X-Powered-By: Express` header.
-  app.disable('x-powered-by');
 
-  // Middleware runs in the order it is registered, for every request. These two come first:
+  // Behind nginx, every connection comes from nginx, and the real client is in `X-Forwarded-For`,
+  // a list that each proxy appends to. A number tells Express how many entries, counted from the
+  // right, were written by proxies we run; the one before them is the client, and becomes `req.ip`.
+  // Entries further left were written by the client itself, so they can say anything.
+  // Never `true` ("trust every proxy"): Express would then take the leftmost entry, which the
+  // client controls, and anyone could pick their own IP to dodge rate limits. 0 trusts nobody, so
+  // `req.ip` is the connection's address.
+  app.set('trust proxy', options.trustProxyHops ?? 0);
+
+  // Security headers on every response, before anything else can answer, so error responses get
+  // them too. helmet's defaults: `X-Content-Type-Options: nosniff` (no guessing a JSON response is
+  // HTML), `Strict-Transport-Security` (HTTPS only from now on), a strict
+  // `Content-Security-Policy`, `X-Frame-Options` against clickjacking, and others. It also removes
+  // `X-Powered-By: Express`, which would tell attackers what we run and which known bugs to try.
+  app.use(helmet());
+
+  // Middleware runs in the order it is registered, for every request. These two come right after:
   // 1. The correlation middleware gives the request its id and runs everything after it inside
   //    that id's context. Anything registered before it would log without an id.
   // 2. Request logging reads that id (as `req.id`) and writes one line when the response is sent.

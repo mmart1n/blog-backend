@@ -24,6 +24,7 @@
     "@blog/http": "*",
     "@blog/observability": "*",
     "express": "^5.3.0",
+    "helmet": "^9.0.0",
     "tslib": "^2.3.0",
     "zod": "^4.6.7"
   }

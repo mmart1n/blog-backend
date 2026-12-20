@@ -166,3 +166,33 @@ describe('gateway JSON bodies', () => {
     expect(res.body.code).toBe('ROUTE_NOT_FOUND');
   });
 });
+
+// helmet's own tests prove each header is right. These prove the gateway registered it before
+// anything that can answer, errors included.
+describe('gateway security headers', () => {
+  it.each([
+    { name: 'a normal response', path: '/health/live' },
+    { name: 'an error response', path: '/api/v1/no-such-route' },
+  ])('sets the security headers on $name', async ({ path }) => {
+    const res = await request(buildApp()).get(path);
+
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+  });
+
+  it('does not say it runs on Express', async () => {
+    const res = await request(buildApp()).get('/');
+
+    expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+});
+
+describe('gateway trusted proxies', () => {
+  it('trusts no proxy when none is configured', () => {
+    expect(buildApp().get('trust proxy')).toBe(0);
+  });
+
+  it('trusts exactly the configured number of proxies', () => {
+    expect(buildApp({ trustProxyHops: 1 }).get('trust proxy')).toBe(1);
+  });
+});
