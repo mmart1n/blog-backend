@@ -126,11 +126,13 @@ export function errorHandler(): ErrorRequestHandler {
       return next(err);
     }
 
-    // Our own errors are safe to show: we wrote their code and detail for the client.
-    // Anything else (a bug, a driver error) becomes a generic 500 with no detail, because its
-    // message can leak internals: SQL, file paths, hostnames. The original stays as `cause`.
-    // Errors from Express's own body parser are the client's fault too, so they get their 4xx
-    // answer instead of falling through to the generic 500.
+    // Three cases, checked in this order:
+    // 1. Our own `AppError`: safe to show as is, because we wrote its code and detail for the client.
+    // 2. An error from Express's body parser (bad JSON, body too large): the client's mistake, so
+    //    it becomes our 400 or 413 instead of a 500. Its message is dropped (see `fromBodyParserError`).
+    // 3. Anything else (a bug, a driver error): a generic 500 with no detail, because its message
+    //    can leak internals such as SQL, file paths or hostnames.
+    // In cases 2 and 3 the original error stays as `cause`, so the logs still show what happened.
     const error =
       err instanceof AppError
         ? err
