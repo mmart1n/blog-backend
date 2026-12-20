@@ -37,3 +37,35 @@ No route matches the method and path of the request. Check the URL, the `/api/v1
 **Status:** 500
 
 Something failed on the server that the client could not have caused or fixed. The response has no `detail`, on purpose: the real error can contain internal details (queries, file paths, hostnames), so it is only logged on the server, on the request's log line. Retrying later may work. If it keeps happening, report the `instance` value.
+
+## VALIDATION_FAILED
+
+**Status:** 400
+
+A body, query or path value broke the endpoint's rules: a field is missing, has the wrong type, is out of range, or is not accepted at all. The response lists every problem at once in `errors`, one entry per field:
+
+```json
+"errors": [
+  { "in": "body", "pointer": "#/title", "code": "too_small", "detail": "Too small: expected string to have >=3 characters" },
+  { "in": "body", "pointer": "#/role", "code": "unrecognized_keys", "detail": "Unrecognized key: \"role\"" }
+]
+```
+
+- **`in`**: which part of the request, `body`, `query` or `params`.
+- **`pointer`**: a JSON Pointer (RFC 6901) to the field, as a URI fragment. `#/tags/0` is the first item of `tags`, and `#` alone is the whole part (for example a missing body). A `/` inside a field name is written `~1`, and a `~` is written `~0`.
+- **`code`**: the kind of problem, from the validation library (zod): `invalid_type`, `too_small`, `too_big`, `invalid_format`, `unrecognized_keys` and others. New kinds may appear, so handle unknown ones with a generic message.
+- **`detail`**: a message for people, in the request's language.
+
+Unknown fields are always refused (`unrecognized_keys`), so a request cannot set fields the endpoint does not expect, such as `role`. Fix the listed fields and send the request again.
+
+## MALFORMED_JSON
+
+**Status:** 400
+
+The body was sent as `application/json` but is not valid JSON: a missing quote, a trailing comma, an unquoted value. Nothing in it was read. The response does not repeat the body or the parser's message.
+
+## PAYLOAD_TOO_LARGE
+
+**Status:** 413
+
+The body is larger than the API accepts (100 KB for JSON). The server stops reading at the limit, so nothing in it was processed. Send a smaller body.
