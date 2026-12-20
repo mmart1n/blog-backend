@@ -45,7 +45,7 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs. Decide the BE i18n library here, in an ADR (likely i18next with key extraction): emails are the first free text to translate. Error titles stay a typed table keyed by code (#77) |
 | M12 | Translation in `blog`: DynamoDB cache, access rules and limits, output sanitization. Feature flags (see below) |
 | M13 | WebSocket notifications |
-| M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics |
+| M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics. CAPTCHA on register, login, forgot password and new comments (provider in open items) |
 | M15 | Kubernetes packaging, validated on `kind` |
 | M16 | Deploy to AWS and Terraform contract (deferred) |
 
@@ -66,3 +66,4 @@ Runtime switches the admin can flip without a redeploy, to show the kill-switch 
 - Whether Sonar's AI review feature is free (confirm before relying on it).
 - Production translation provider (LibreTranslate is used until then).
 - Hosting at M14: self-hosted from the Mac through a Cloudflare Tunnel (outbound-only, no open ports, home IP hidden, real domain with a publicly trusted certificate in front of the nginx edge, free but needs a domain on Cloudflare) or AWS (CloudFront + ALB, about 16–20 USD a month for the ALB). The trusted proxy hop count follows the choice.
+- CAPTCHA provider at M14, in an ADR: Google reCAPTCHA or Cloudflare Turnstile. Both are free at our scale and their keys are tied to the domain, so the choice follows hosting. reCAPTCHA sets Google tracking cookies, which in the EU likely needs a consent banner and would break the rule that the site sets no cookies beyond the two auth cookies; Turnstile sets none and fits a Cloudflare Tunnel.
