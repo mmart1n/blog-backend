@@ -14,9 +14,15 @@ const silentLogger = createLogger({
   pretty: false,
 });
 
+// The site's own origin in these tests. Every write must send it, or the CSRF check refuses it
+// before the test reaches what it is about.
+const TEST_ORIGIN = 'https://localhost';
+
 const buildApp = (options: Partial<AppOptions> = {}) =>
   createApp({
     logger: silentLogger,
+    allowedOrigins: [TEST_ORIGIN],
+    corsOrigins: [],
     ...options,
   });
 
@@ -75,7 +81,11 @@ describe('gateway request logging', () => {
   const { logger, lines, onlyLine, clear } = captureLogger({
     service: 'gateway',
   });
-  const app = createApp({ logger });
+  const app = createApp({
+    logger,
+    allowedOrigins: [TEST_ORIGIN],
+    corsOrigins: [],
+  });
 
   beforeEach(() => {
     clear();
@@ -136,6 +146,7 @@ describe('gateway JSON bodies', () => {
   it('answers malformed JSON with 400 MALFORMED_JSON', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{"a": zqx}');
 
@@ -149,6 +160,7 @@ describe('gateway JSON bodies', () => {
   it('answers a body over 100 KB with 413 PAYLOAD_TOO_LARGE', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .send({ text: 'x'.repeat(100 * 1024) });
 
     expect(res.status).toBe(413);
@@ -160,9 +172,117 @@ describe('gateway JSON bodies', () => {
   it('lets a body under the limit through to routing', async () => {
     const res = await request(buildApp())
       .post('/api/v1/anything')
+      .set('Origin', TEST_ORIGIN)
       .send({ text: 'x'.repeat(1024) });
 
     expect(res.status).toBe(404);
     expect(res.body.code).toBe('ROUTE_NOT_FOUND');
+  });
+});
+
+// helmet's own tests prove each header is right. These prove the gateway registered it before
+// anything that can answer, errors included.
+describe('gateway security headers', () => {
+  it.each([
+    { name: 'a normal response', path: '/health/live' },
+    { name: 'an error response', path: '/api/v1/no-such-route' },
+  ])('sets the security headers on $name', async ({ path }) => {
+    const res = await request(buildApp()).get(path);
+
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+  });
+
+  it('does not say it runs on Express', async () => {
+    const res = await request(buildApp()).get('/');
+
+    expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+});
+
+describe('gateway trusted proxies', () => {
+  it('trusts no proxy when none is configured', () => {
+    expect(buildApp().get('trust proxy')).toBe(0);
+  });
+
+  it('trusts exactly the configured number of proxies', () => {
+    expect(buildApp({ trustProxyHops: 1 }).get('trust proxy')).toBe(1);
+  });
+});
+
+// The library tests (libs/http) cover every origin case. This proves the gateway registered the
+// check, and before the JSON parser.
+describe('gateway origin check', () => {
+  // Broken JSON from another site: if the parser ran first, the answer would be 400
+  // MALFORMED_JSON. 403 proves the forged request is refused before its body is even parsed.
+  it('refuses a forged write before parsing its body', async () => {
+    const res = await request(buildApp())
+      .post('/api/v1/anything')
+      .set('Origin', 'https://evil.com')
+      .set('Content-Type', 'application/json')
+      .send('{"a": zqx}');
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
+  });
+});
+
+// The `cors` package's own tests cover the protocol. These prove the gateway configured it:
+// only listed sites, with cookies, and the headers our FE needs.
+describe('gateway CORS', () => {
+  const LISTED = 'https://admin.example.com';
+  const app = buildApp({
+    allowedOrigins: [TEST_ORIGIN, LISTED],
+    corsOrigins: [LISTED],
+  });
+
+  // The header names exactly the asking site (one origin, never a joined list), and cookies are
+  // allowed, which the M5 session needs.
+  it('lets a listed site read the answer, with cookies', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['access-control-allow-origin']).toBe(LISTED);
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  // CORS refuses by saying nothing: the request still runs (a read changes nothing), but without
+  // this header the browser hides the answer from the other site's page.
+  it('gives another site no CORS headers, so its browser hides the answer', async () => {
+    const res = await request(app)
+      .get('/api/v1/health')
+      .set('Origin', 'https://evil.com');
+
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  // `Access-Control-Request-Method` is what makes an OPTIONS request a preflight. `cors` answers it
+  // itself, so it never reaches the Origin check or the 404 handler.
+  it('answers a preflight from a listed site with 204', async () => {
+    const res = await request(app)
+      .options('/api/v1/anything')
+      .set('Origin', LISTED)
+      .set('Access-Control-Request-Method', 'POST');
+
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe(LISTED);
+  });
+
+  // Without it, a cross-origin page cannot read the correlation id it should show with an error.
+  it('lets a listed site read X-Request-Id', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['access-control-expose-headers']).toContain(
+      'X-Request-Id',
+    );
+  });
+
+  // The answer depends on who asks, so a cache (the browser's, a CDN) must keep one copy per site.
+  // Without `Vary`, it keeps one per URL: after evil.com asks first, the listed site gets the stored
+  // copy without its header, and its browser blocks the answer. Listed sites would break at random,
+  // depending on who asked first.
+  it('adds Vary: Origin, so caches keep one answer per site', async () => {
+    const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
+
+    expect(res.headers['vary']).toContain('Origin');
   });
 });

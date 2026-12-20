@@ -10,6 +10,54 @@ export const baseEnvSchema = z.object({
     .default('info'),
 });
 
+/**
+ * One web origin: scheme, host and optional port, nothing else. `https://localhost` and
+ * `http://localhost:4200` pass; `https://example.com/`, `https://example.com/blog`, `example.com`
+ * and `ftp://example.com` do not.
+ *
+ * Browsers send exactly this form in the `Origin` header, and the check compares strings. A
+ * config value with a trailing slash or a path could never match, so the origin you meant to allow
+ * would be refused on every request, with no error anywhere. Refusing it here stops the service at
+ * startup instead, naming the variable.
+ */
+export const originSchema = z
+  // A parseable URL whose scheme is http or https (`protocol` is a regex on the scheme, without
+  // the `:`). This alone refuses `example.com` and `ftp://example.com`.
+  .url({ protocol: /^https?$/ })
+  // The URL's `origin` is the browser's own normal form of the value: it drops the path and a
+  // trailing slash, and lowercases the host. If that changes the value, the value was not a bare
+  // origin. `URL.parse('https://example.com/')?.origin` is `'https://example.com'`, so it fails.
+  //
+  // `URL.parse`, not `new URL`: zod runs this refine even when the URL check above already failed,
+  // and `new URL('example.com')` throws, which would crash the startup with a stack trace instead
+  // of the usual message. `URL.parse` returns `null` for those, and `null?.origin` never matches.
+  .refine((value) => URL.parse(value)?.origin === value, {
+    message:
+      'must be an origin such as https://example.com, with no path or trailing slash',
+  });
+
+/**
+ * A comma-separated list of origins, as one environment variable, turned into an array:
+ * `'https://a.com, https://b.com'` gives `['https://a.com', 'https://b.com']`. Missing or empty
+ * gives `[]`. Every entry must pass `originSchema`.
+ */
+export const originListSchema = z
+  // Missing behaves like empty: no origins.
+  .string()
+  .default('')
+  // Plain JavaScript, no checks yet. Spaces after commas are trimmed, and empty parts (from `''`
+  // or a trailing comma) are dropped, so `'a, b,'` gives `['a', 'b']`.
+  .transform((value) =>
+    value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== ''),
+  )
+  // `pipe` hands the transform's output to a second schema, which checks every entry with the
+  // same rule as a single origin. A bad entry is reported with that rule's own message and its
+  // position, for example `CORS_ALLOWED_ORIGINS.1: must be an origin such as ...`.
+  .pipe(z.array(originSchema));
+
 /** Variables for services that expose an HTTP server. */
 export const httpServerEnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),

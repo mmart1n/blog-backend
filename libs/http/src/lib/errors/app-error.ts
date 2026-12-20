@@ -70,6 +70,22 @@ export class NotFoundError extends AppError {
 }
 
 /**
+ * 403: we know what the client asked for, and the answer is no. Unlike 401, logging in (again)
+ * would not change it.
+ *
+ * Like `NotFoundError`, a category: the status is fixed and the code says which rule refused.
+ * `ORIGIN_NOT_ALLOWED` now; later a user calling an admin-only endpoint (M5) or editing someone
+ * else's comment (M9).
+ *
+ *   throw new ForbiddenError(ErrorCode.ORIGIN_NOT_ALLOWED);
+ */
+export class ForbiddenError extends AppError {
+  constructor(code: ErrorCode, detail?: string) {
+    super({ status: 403, code, detail });
+  }
+}
+
+/**
  * The request broke its schema: thrown by `parseRequest`, answered as 400 `VALIDATION_FAILED`.
  * It carries one issue per wrong field, which the error middleware sends as the problem's
  * `errors` list, so the client learns which fields are wrong and why, all in one answer.

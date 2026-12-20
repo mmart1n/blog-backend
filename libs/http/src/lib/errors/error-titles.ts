@@ -18,6 +18,7 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     VALIDATION_FAILED: 'Invalid request',
     MALFORMED_JSON: 'Malformed JSON',
     PAYLOAD_TOO_LARGE: 'Request body too large',
+    ORIGIN_NOT_ALLOWED: 'Origin not allowed',
   },
   bg: {
     ROUTE_NOT_FOUND: 'Адресът не е намерен',
@@ -25,5 +26,6 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     VALIDATION_FAILED: 'Невалидна заявка',
     MALFORMED_JSON: 'Невалиден JSON',
     PAYLOAD_TOO_LARGE: 'Тялото на заявката е твърде голямо',
+    ORIGIN_NOT_ALLOWED: 'Неразрешен произход на заявката',
   },
 };
