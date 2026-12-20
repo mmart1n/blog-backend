@@ -1,0 +1,36 @@
+{
+  // One-click debugging from VS Code's Run and Debug panel (F5).
+  //
+  // Each entry starts a service exactly like its `serve` target in `apps/<name>/package.json`, but
+  // under the debugger, so breakpoints in `.ts` files stop. Node 24 runs TypeScript by blanking out
+  // the types, which keeps every line and column where it was: no source maps are needed.
+  //
+  // Add one entry per service as they arrive (users, blog, ...), copying the gateway one and
+  // changing the name and the path. Infra (`npm run infra:up`) must be running for any service
+  // that uses Redis or Postgres; the gateway needs none yet.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug gateway",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/apps/gateway/src/main.ts",
+      "runtimeArgs": [
+        // Restart on save, like `nx serve`. The debugger re-attaches to the restarted process.
+        "--watch",
+        // Load local settings (PORT, LOG_LEVEL, ...) if `.env` exists, like `nx serve`.
+        "--env-file-if-exists=.env",
+        // Resolve `@blog/*` libraries to their `.ts` source instead of a build output, so you can
+        // step into them and set breakpoints there too.
+        "--conditions=@blog/source"
+      ],
+      // Run in the integrated terminal rather than the Debug Console, so the pino log lines look
+      // the same as with `npm run dev` and Ctrl+C works.
+      "console": "integratedTerminal",
+      // Do not step into Node's own internals when pressing F11; `node_modules` stays steppable,
+      // which is handy for seeing how Express or the body parser work.
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ]
+}
