@@ -68,8 +68,12 @@ const BODY_PARSER_ERRORS: ReadonlyMap<
  * A type guard: when it returns true, TypeScript treats `err` as `{ type: string }` in the code
  * that follows, so `err.type` can be read without a cast. `err` is `unknown` (anything can be
  * thrown), so every step is checked: an object, not null, with a string `type`.
+ *
+ * It does not recognize a body parser error by itself: `{ type: 'banana' }` passes too. That is
+ * done by the exact lookup in `BODY_PARSER_ERRORS` right after it, which only knows the parser's
+ * documented `type` values.
  */
-function isBodyParserError(err: unknown): err is { type: string } {
+function isObjectWithStringType(err: unknown): err is { type: string } {
   return (
     typeof err === 'object' &&
     err !== null &&
@@ -86,7 +90,7 @@ function isBodyParserError(err: unknown): err is { type: string } {
  * to the client, and they would not be translated anyway. The original stays as `cause`.
  */
 function fromBodyParserError(err: unknown): AppError | undefined {
-  if (!isBodyParserError(err)) {
+  if (!isObjectWithStringType(err)) {
     return undefined;
   }
 
