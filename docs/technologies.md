@@ -4,6 +4,8 @@ One short entry per tool: what it does, what gap it fills next to the other tool
 
 The last section, [Production patterns](#production-patterns), explains techniques rather than tools: the traps that fail silently or only under real traffic. A pattern can be written up before its code lands, and each one names the milestone PR that implements it.
 
+For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](http-headers.md).
+
 ## Language and runtime
 
 **Node.js 24**
