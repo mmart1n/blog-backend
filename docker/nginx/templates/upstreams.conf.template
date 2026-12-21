@@ -9,9 +9,13 @@
 upstream gateway {
   server ${GATEWAY_UPSTREAM};
   # Keeps up to 16 idle connections open to the gateway, instead of a new TCP connection per
-  # request. The gateway's keepAliveTimeout must stay above nginx's (60s), or nginx can reuse
-  # a socket the gateway is closing and the client gets a random 502 (M4).
+  # request.
   keepalive 16;
+  # How long each of them may stay idle. It must stay below the gateway's keepAliveTimeout (65s,
+  # `libs/http/src/lib/server/server-timeouts.ts`), or nginx can reuse a connection the gateway
+  # is just closing, and the client gets a random 502. 60s is also nginx's default; it is written
+  # out so that whoever changes it sees this warning.
+  keepalive_timeout 60s;
 }
 
 upstream frontend {
