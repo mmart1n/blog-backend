@@ -4,7 +4,7 @@ import { setServerTimeouts } from './server-timeouts.ts';
 // These tests check the rules behind the numbers, not the exact numbers. Changing 65s to 70s is
 // fine and they still pass; 50s would bring a bug back, and they fail.
 
-// How long nginx keeps an idle connection to the gateway (its default for `keepalive`).
+// How long nginx keeps an idle connection to the gateway (its default for `keepalive_timeout`).
 const NGINX_KEEP_ALIVE_MS = 60_000;
 
 // Each test builds its own server, so no test can change something another one relies on.
