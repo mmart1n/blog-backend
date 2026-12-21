@@ -48,11 +48,11 @@ The headers this project uses, plus the ones every backend developer should know
 
 ## Security (set by `helmet`)
 
-All of these are response headers, sent on every gateway response, errors included.
+All of these are response headers. The gateway sends every one marked "Used" on each response, errors included.
 
 | Header | What it does | Possible values (ours first) | Status |
 |---|---|---|---|
-| `Strict-Transport-Security` (HSTS) | The browser uses only HTTPS for this host from now on. | `max-age=31536000; includeSubDomains`, optionally `; preload`. `max-age=0` removes it. | Used |
+| `Strict-Transport-Security` (HSTS) | The browser uses only HTTPS for this host from now on, on every port. So the gateway does not send it (it could block `http://localhost` for other projects); the production edge will. | `max-age=31536000; includeSubDomains`, optionally `; preload`. `max-age=0` removes it. | M14 (edge) |
 | `Content-Security-Policy` (CSP) | Where a page may load scripts, styles and images from. The strongest second line of defence against XSS. | Directives such as `default-src 'self'; object-src 'none'; frame-ancestors 'self'`. Sources: `'self'`, `'none'`, a host, `'nonce-...'`, `'unsafe-inline'` (avoid it for scripts). | Used |
 | `X-Content-Type-Options` | Stops the browser guessing the body's type, for example running uploaded text as a script. | `nosniff` (the only value) | Used |
 | `X-Frame-Options` | Who may show the page in an iframe (clickjacking). Replaced by CSP's `frame-ancestors`, kept for old browsers. | `SAMEORIGIN`, `DENY` | Used |
