@@ -76,7 +76,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
-- Relative imports use `.ts` extensions (Node runs source directly in dev; `tsc` rewrites them on build). `erasableSyntaxOnly` is on, so no `enum` or parameter properties.
+- Relative imports use `.ts` extensions (Node runs source directly in dev; `tsc` rewrites them on build). `erasableSyntaxOnly` is on, so no `enum` or parameter properties. No circular imports, between libs or between files of one lib (ESLint); if two files need each other, move the shared part into a third.
 - TypeScript strict. No `any` without a comment explaining why.
 - Service layering: `routes, controller, service, repository`. Controllers hold no business logic.
 - Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).

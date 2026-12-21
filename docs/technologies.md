@@ -80,6 +80,12 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **Gap it fills:** the compiler checks types, not intent. ESLint enforces project rules the compiler cannot, for example that only `libs/config` reads `process.env`.
 - **Where:** `npm run lint`, and in CI.
 
+**eslint-plugin-import-x**
+- **What:** an ESLint plugin with rules about imports. We use one: `no-cycle`, which forbids circular imports (file A imports B, and B imports A, directly or through other files).
+- **Gap it fills:** Nx's `enforce-module-boundaries` already refuses circles between two libs, but says nothing about two files of the same lib. TypeScript accepts them too. At runtime one file then runs before the other is ready, and you get `Cannot access 'x' before initialization`.
+- **Pitfall:** by default it reads only `.js` files and silently skips `.ts`. Without the setting `import-x/extensions: ['.ts']` the rule is on and never reports anything. Always try a new lint rule on code that should fail.
+- **Where:** the root `eslint.config.mjs`, so in `npm run lint` and in CI.
+
 **Prettier**
 - **What:** automatic code formatting.
 - **Gap it fills:** ESLint finds bugs, and Prettier ends formatting debates. Review diffs then show only real changes.
