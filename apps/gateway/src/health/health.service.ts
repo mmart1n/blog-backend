@@ -38,10 +38,10 @@ export const live = (): HealthReport => ({ status: 'ok' });
  * The checks run at the same time (`Promise.allSettled`), so a slow dependency does not delay the
  * others, and `allSettled` waits for all of them instead of stopping at the first failure.
  *
- * With no checks registered the service counts as ready: `[].some(...)` is false. That is the
- * gateway today, which depends on nothing yet. Checks to come: Redis (rate limiting, M4), "not
- * shutting down" so the load balancer stops sending traffic before the server closes (graceful
- * shutdown, M4), and the gRPC services (M6).
+ * With no checks registered the service counts as ready: `[].some(...)` is false. The gateway
+ * registers one today: "not shutting down", so a load balancer stops sending traffic before the
+ * server closes (`createShutdown` in `libs/http`). Checks to come: Redis (rate limiting, M4) and
+ * the gRPC services (M6).
  */
 export const ready = async (
   checks: readonly ReadinessCheck[],
