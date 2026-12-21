@@ -1,8 +1,7 @@
-import { createLogger } from '@blog/observability';
+import { createShutdown, setServerTimeouts } from '@blog/http';
+import { createLogger, registerCrashHandlers } from '@blog/observability';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
-
-const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const config = loadConfig();
 
@@ -15,6 +14,14 @@ const logger = createLogger({
   pretty: config.NODE_ENV === 'development',
 });
 
+// As early as possible, so errors in the startup code below are caught too. Only the logger has to
+// exist first.
+registerCrashHandlers({
+  logger,
+  events: process,
+  exitFn: process.exit,
+});
+
 const server = createApp({
   logger,
   trustProxyHops: config.TRUST_PROXY_HOPS,
@@ -22,45 +29,35 @@ const server = createApp({
   allowedOrigins: [config.PUBLIC_ORIGIN, ...config.CORS_ALLOWED_ORIGINS],
   // Who may read answers from another origin: only the other sites.
   corsOrigins: config.CORS_ALLOWED_ORIGINS,
-}).listen(config.PORT, () => {
+  // `checkReady` is created further down, because it needs the server, which needs this app.
+  // The arrow function solves that: it looks `checkReady` up only when `/health/ready` is called,
+  // and by then it exists. Writing `[checkReady]` would need it right now, and fail.
+  readinessChecks: [() => checkReady()],
+}).listen(config.PORT, (err) => {
+  // Express calls this also when listening failed, for example because another program already uses
+  // the port. Nobody catches this error, so the crash handlers log it and exit with 1. Without
+  // this check we would log "gateway listening" and then exit with 0, like a clean stop.
+  if (err) {
+    throw err;
+  }
+
   // The data goes in the object and the message stays a fixed text. Every start then logs the same
   // message, so you can search for it, and filter by `port` or `env` as fields.
   logger.info({ port: config.PORT, env: config.NODE_ENV }, 'gateway listening');
 });
 
-// Graceful shutdown: stop taking new connections, let in-flight requests finish, then exit.
-function shutdown(signal: string): void {
-  logger.info({ signal }, 'shutting down');
+setServerTimeouts(server);
 
-  // Start a 10s countdown (SHUTDOWN_TIMEOUT_MS) the moment shutdown begins.
-  // - If server.close() finishes first, the process exits with 0 and this never fires.
-  // - If it doesn't (a stuck request or keep-alive connection keeps it waiting),
-  //   the timer fires and we exit with 1 ourselves, before Docker/Kubernetes
-  //   run out of patience and SIGKILL us.
-  const force = setTimeout(() => {
-    // Without this line, a forced exit would look exactly like a crash in the logs.
-    logger.error(
-      { timeoutMs: SHUTDOWN_TIMEOUT_MS },
-      'shutdown timed out, forcing exit',
-    );
-    process.exit(1);
-  }, SHUTDOWN_TIMEOUT_MS);
-  force.unref(); // Don't let this timer alone keep the process alive after a clean close.
-
-  // Stops accepting new connections. The callback runs once existing ones have ended.
-  server.close((error) => {
-    if (error) {
-      // `err` is the key pino's error serializer looks for: under that name the error is written
-      // with its type, message and stack. Under any other key it would be logged as `{}`.
-      logger.error({ err: error }, 'shutdown failed');
-    }
-
-    // Exit 0 on a clean close, 1 if closing failed.
-    process.exit(error ? 1 : 0);
-  });
-}
+const { checkReady, stop } = createShutdown({
+  server,
+  logger,
+  // What to close after the last request. Nothing yet; the Redis client is the first one to come.
+  resources: [],
+  exitFn: process.exit,
+});
 
 // SIGTERM is what Docker and Kubernetes send to stop a container.
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+// `void`: `stop` returns a promise, and we leave it running on purpose. It ends the process itself.
+process.on('SIGTERM', () => void stop('SIGTERM'));
 // SIGINT is Ctrl+C in a local terminal.
-process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGINT', () => void stop('SIGINT'));
