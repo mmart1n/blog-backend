@@ -70,10 +70,19 @@ export function createApp(options: AppOptions): Express {
 
   // Security headers on every response, before anything else can answer, so error responses get
   // them too. helmet's defaults: `X-Content-Type-Options: nosniff` (no guessing a JSON response is
-  // HTML), `Strict-Transport-Security` (HTTPS only from now on), a strict
-  // `Content-Security-Policy`, `X-Frame-Options` against clickjacking, and others. It also removes
-  // `X-Powered-By: Express`, which would tell attackers what we run and which known bugs to try.
-  app.use(helmet());
+  // HTML), a strict `Content-Security-Policy`, `X-Frame-Options` against clickjacking, and others.
+  // It also removes `X-Powered-By: Express`, which would tell attackers what we run and which known
+  // bugs to try.
+  app.use(
+    helmet({
+      // The one default we turn off: `Strict-Transport-Security` (HSTS), which tells the browser
+      // "only use HTTPS for this host from now on". The browser remembers it for the host name and
+      // ignores the port. So one visit to `https://localhost/api/...` could make it refuse
+      // `http://localhost:4200`, or any other project on this machine, for a year. In production
+      // the edge in front of the gateway sets the header instead (ADR 0009).
+      strictTransportSecurity: false,
+    }),
+  );
 
   // Middleware runs in the order it is registered, for every request. These two come right after:
   // 1. The correlation middleware gives the request its id and runs everything after it inside

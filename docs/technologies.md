@@ -35,10 +35,10 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** Express middleware that sets security headers on every response.
 - **Gap it fills:** browsers have protections that are off unless the server asks for them, and Express asks for none. The main ones helmet turns on:
   - `X-Content-Type-Options: nosniff`: the browser must not guess that a JSON answer is HTML or a script, which could otherwise run attacker text as code.
-  - `Strict-Transport-Security`: after one HTTPS visit, the browser refuses plain HTTP to this site for a year, so a network attacker cannot downgrade the connection.
   - `Content-Security-Policy`: a strict list of where scripts and styles may load from, which limits what injected HTML can do.
   - `X-Frame-Options` / `frame-ancestors`: other sites cannot show ours in a hidden frame (clickjacking).
   - It also removes `X-Powered-By: Express`, which tells attackers what we run and which known bugs to try.
+- **The one default we turn off:** `Strict-Transport-Security` (HSTS). After one HTTPS visit, it makes the browser refuse plain HTTP to this host for a year, so a network attacker cannot downgrade the connection. That is right for a real domain, but browsers remember it per host name, not per port: sent from `https://localhost`, it could block `http://localhost` for every other project on the machine. The production edge sets it instead (ADR 0009).
 - **Where:** first middleware in the gateway, so every response carries the headers, errors included. Swagger UI (M7) will need a looser `Content-Security-Policy` on its own route.
 
 ## Monorepo and tooling
