@@ -29,7 +29,7 @@ Services (Express), each in `apps/<name>` (ADR 0005):
 
 Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
-Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check), `testing` (Testcontainers helpers).
+Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check, server timeouts and graceful shutdown), `testing` (Testcontainers helpers).
 
 Communication rules:
 - Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
@@ -84,7 +84,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
 - Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
 - Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.
-- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors, using the shared helpers from M4.
+- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors. Its `main.ts` calls `registerCrashHandlers` (`libs/observability`) right after creating the logger, then `setServerTimeouts` and `createShutdown` (`libs/http`), with everything it must close in `resources` (ADR 0016, `docs/node-runtime.md`).
 - Comment generously: the owner is learning from this code. Explain why the code does what it does, name the pattern or attack it handles (for example "transactional outbox", "login CSRF"), and note what would go wrong without it. Don't narrate what each line obviously does. Tests also say in a comment what behaviour they protect.
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 

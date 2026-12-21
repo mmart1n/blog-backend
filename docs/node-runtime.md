@@ -19,6 +19,7 @@ A **signal** is a short message from the operating system to a process.
 
 - **Exit codes:** 0 means "stopped as planned", anything else means "something went wrong". When a signal kills the process, the code is 128 + the signal's number. `SIGKILL` is 9, so 137.
 - **Why a crash exits instead of carrying on:** after an error nobody expected, the process may be in a broken state, for example with a half-finished change in memory. A fresh process is safer, and Docker or Kubernetes can start one.
+- **A failed start is a crash too.** Express 5 calls the `listen` callback also when listening failed, for example because the port is taken (`EADDRINUSE`), and passes the error. The callback has to throw it, or the service logs "listening" and exits with 0.
 - **The container trap:** the main process in a container (PID 1) has no default reaction to `SIGTERM`. Without our handler, Node would ignore it, and every stop would wait for `SIGKILL`. The signal must also reach Node, so the Dockerfile starts Node directly and not through `npm start` ([ADR 0010](decisions/0010-container-images.md)).
 
 ## Shutdown words
@@ -47,6 +48,10 @@ Still running after 15s?  → Docker sends SIGKILL (137)
 ```
 
 A second signal during this does not start a second shutdown.
+
+**Two traps in this sequence:**
+- **Idle connections can hold up the drain.** `server.close()` closes the connections that are idle at that moment. One that is still busy becomes idle after its answer and then stays open for `keepAliveTimeout` (65s), so the shutdown would run into the deadline. nginx keeps such connections all the time. We therefore close idle connections every 100ms until none are left.
+- **No `unref()` on the deadline timer.** It tells Node not to stay alive for the timer. With the server closed and a resource that hangs, Node would then leave quietly with 0, like a clean stop.
 
 ## Server timeouts
 

@@ -120,7 +120,7 @@ CORS decides who may **read** an answer. It does not protect against writes: tha
 | `X-Forwarded-Host` | request (from the proxy) | The `Host` the client asked for. | `localhost` | Used |
 | `Forwarded` | request (from the proxy) | The standard version of the three above. Rarely used in practice. | `for=203.0.113.7;proto=https;host=example.com` | Know |
 | `Connection` | both | Keep the TCP connection open after this response, or not. Not used in HTTP/2. | `keep-alive`, `close`, `upgrade` | Used |
-| `Keep-Alive` | response | How long the server keeps an idle connection open. | `timeout=5` (Node's default; 65 after the Node runtime PR) | Used |
+| `Keep-Alive` | response | How long the server keeps an idle connection open. | `timeout=65` (seconds; Node's default is 5, see [node-runtime.md](node-runtime.md#server-timeouts)) | Used |
 | `Upgrade` | request | Switch this connection to another protocol. The server agrees with `101 Switching Protocols`. | `websocket` | Used by nginx, M13 |
 | `Sec-WebSocket-Key` / `Sec-WebSocket-Accept` | request / response | The WebSocket handshake. The `ws` library handles both. | random base64 / a hash of it | M13 |
 
