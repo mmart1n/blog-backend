@@ -190,7 +190,18 @@ describe('gateway security headers', () => {
     const res = await request(buildApp()).get(path);
 
     expect(res.headers['x-content-type-options']).toBe('nosniff');
-    expect(res.headers['strict-transport-security']).toBeDefined();
+  });
+
+  // HSTS is one of helmet's defaults, so it comes back if someone simplifies our call to a plain
+  // `helmet()`. Browsers could then refuse `http://localhost` on every port, for every project on
+  // the machine. The edge in front of the gateway sets the header in production (ADR 0009).
+  it.each([
+    { name: 'a normal response', path: '/health/live' },
+    { name: 'an error response', path: '/api/v1/no-such-route' },
+  ])('leaves HSTS to the edge on $name', async ({ path }) => {
+    const res = await request(buildApp()).get(path);
+
+    expect(res.headers['strict-transport-security']).toBeUndefined();
   });
 
   it('does not say it runs on Express', async () => {

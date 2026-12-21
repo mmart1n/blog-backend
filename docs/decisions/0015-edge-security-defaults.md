@@ -13,10 +13,11 @@ ADR 0006 requires `helmet` on every response, a client IP trusted only for the c
 - **`PUBLIC_ORIGIN` is required, with no default:** a wrong value would refuse every write, so a missing one stops the gateway at startup instead.
 - **`TRUST_PROXY_HOPS` defaults to 0:** trusting a proxy that is not there lets any client fake its IP; not trusting one that is there only makes every client share one rate-limit counter. A forgotten setting causes the harmless mistake. `.env.example` and `compose.yaml` set 1 for the local nginx.
 - **Every origin in config is checked at startup** to be a bare origin (`https://host[:port]`, no path, no trailing slash), because a value that can never equal a browser's `Origin` would block its site silently.
+- **The gateway does not send `Strict-Transport-Security`,** the one `helmet` default turned off. Browsers remember it per host name, not per port, so sending it from `https://localhost` could block plain `http://localhost` for every other project on the machine. The production edge sets it, as ADR 0009 decided.
 
 ## Consequences
 - Postman and curl need `Origin: https://localhost` on writes locally (documented in `docs/errors.md`).
-- Every deployment must set `PUBLIC_ORIGIN`, and the hop count must be revisited with the hosting choice at M14.
+- Every deployment must set `PUBLIC_ORIGIN`, and the hop count must be revisited with the hosting choice at M14. The edge chosen there must set HSTS.
 - ADR 0006's "`Origin` (or `Sec-Fetch-Site`)" is narrowed to `Origin` by this ADR.
 
 ## Alternatives considered
