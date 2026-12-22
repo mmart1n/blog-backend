@@ -69,7 +69,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
 - Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
-- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
+- PR feature to development runs: ESLint, `nx affected` tests, `nx affected` integration tests (own `integration` job, Testcontainers), coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
@@ -94,7 +94,8 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
-- Test affected / all: `npm run test:affected` / `npm test`
+- Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
+- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`. Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
