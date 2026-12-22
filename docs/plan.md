@@ -46,7 +46,7 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M12 | Translation in `blog`: DynamoDB cache, access rules and limits, output sanitization. Feature flags (see below) |
 | M13 | WebSocket notifications |
 | M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics. CAPTCHA on register, login, forgot password and new comments (provider in open items) |
-| M15 | Kubernetes packaging, validated on `kind` |
+| M15 | Kubernetes packaging, validated on `kind`. Memory: every container gets a limit, sized from the M14 load tests, and Node starts with `--max-old-space-size-percentage=75`, so a leak ends in a readable "heap out of memory" error (exit 134) before Linux kills the container silently (exit 137). The other 25% is for buffers and Node itself, which the flag does not count. Check that the percentage follows the container's limit, not the machine's memory |
 | M16 | Deploy to AWS and Terraform contract (deferred) |
 
 ## Feature flags (M12)

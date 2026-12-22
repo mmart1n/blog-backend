@@ -7,8 +7,11 @@ import { loadConfig } from './config.ts';
 // another, depending on what that machine's `.env` contains.
 describe('loadConfig', () => {
   beforeEach(() => {
-    // The one required variable, so each test only has to change what it is about.
+    // The required variables, so each test only has to change what it is about. Without one of
+    // them, every "rejects ..." test would still pass, for the wrong reason: the missing variable
+    // throws the ConfigError, not the value under test.
     vi.stubEnv('PUBLIC_ORIGIN', 'https://localhost');
+    vi.stubEnv('REDIS_URL', 'redis://:secret@localhost:6379');
   });
 
   afterEach(() => {
@@ -37,6 +40,13 @@ describe('loadConfig', () => {
   // stop the gateway at startup instead.
   it('refuses to start without PUBLIC_ORIGIN', () => {
     vi.stubEnv('PUBLIC_ORIGIN', undefined);
+    expect(() => loadConfig()).toThrow(ConfigError);
+  });
+
+  // The gateway keeps sessions and rate limits in Redis, so it must not start without knowing
+  // where Redis is. The schema's own cases are tested in `libs/config`.
+  it('refuses to start without REDIS_URL', () => {
+    vi.stubEnv('REDIS_URL', undefined);
     expect(() => loadConfig()).toThrow(ConfigError);
   });
 });

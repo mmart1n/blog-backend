@@ -19,7 +19,8 @@ A **signal** is a short message from the operating system to a process.
 
 - **Exit codes:** 0 means "stopped as planned", anything else means "something went wrong". When a signal kills the process, the code is 128 + the signal's number. `SIGKILL` is 9, so 137.
 - **Why a crash exits instead of carrying on:** after an error nobody expected, the process may be in a broken state, for example with a half-finished change in memory. A fresh process is safer, and Docker or Kubernetes can start one.
-- **A failed start is a crash too.** Express 5 calls the `listen` callback also when listening failed, for example because the port is taken (`EADDRINUSE`), and passes the error. The callback has to throw it, or the service logs "listening" and exits with 0.
+- **A failed start is a crash too,** for example when the port is taken (`EADDRINUSE`). Our `main.ts` calls `server.listen` on its own server: the error is then an `error` event that nobody handles, so the crash handlers log it and exit with 1.
+- **Never `app.listen` next to your own server.** Express's shortcut creates a second server. That one answers the requests, but without our timeouts, and the shutdown does not know it. It also passes a listen error to its callback; if the callback ignores it, the service logs "listening" and exits with 0.
 - **The container trap:** the main process in a container (PID 1) has no default reaction to `SIGTERM`. Without our handler, Node would ignore it, and every stop would wait for `SIGKILL`. The signal must also reach Node, so the Dockerfile starts Node directly and not through `npm start` ([ADR 0010](decisions/0010-container-images.md)).
 
 ## Shutdown words

@@ -29,6 +29,7 @@ COPY libs/config/package.json libs/config/
 COPY libs/contracts/package.json libs/contracts/
 COPY libs/http/package.json libs/http/
 COPY libs/observability/package.json libs/observability/
+COPY libs/redis/package.json libs/redis/
 # --ignore-scripts: npm would otherwise run every dependency's install scripts (preinstall,
 # postinstall) during the build. That is how npm supply-chain worms such as Shai-Hulud (2025)
 # spread: one compromised package runs code on every machine that installs it. Nothing here
@@ -41,10 +42,11 @@ COPY libs/config/ libs/config/
 COPY libs/contracts/ libs/contracts/
 COPY libs/http/ libs/http/
 COPY libs/observability/ libs/observability/
+COPY libs/redis/ libs/redis/
 COPY apps/gateway/ apps/gateway/
 # Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
 # not need the Nx daemon or the project graph. Project references build the libs (libs/config,
-# libs/contracts, libs/http, libs/observability) first.
+# libs/contracts, libs/http, libs/observability, libs/redis) first.
 # The binary is called by path, not through `npx`: if it were ever missing, npx would download
 # whatever package answers to that name from the registry and run it.
 RUN ./node_modules/.bin/tsc --build apps/gateway/tsconfig.lib.json
@@ -58,9 +60,11 @@ COPY libs/config/package.json libs/config/
 COPY libs/contracts/package.json libs/contracts/
 COPY libs/http/package.json libs/http/
 COPY libs/observability/package.json libs/observability/
+COPY libs/redis/package.json libs/redis/
 # --workspace limits the install to the gateway and the workspace packages it depends on
-# (@blog/config, @blog/contracts, @blog/http and @blog/observability, linked as symlinks),
-# including their own dependencies such as pino and zod. --omit=dev leaves out TypeScript, Vitest, ESLint, Nx and pino-pretty.
+# (@blog/config, @blog/contracts, @blog/http, @blog/observability and @blog/redis, linked as
+# symlinks), including their own dependencies such as pino, zod and @redis/client. --omit=dev
+# leaves out TypeScript, Vitest, ESLint, Nx, Testcontainers and pino-pretty.
 RUN npm ci --omit=dev --workspace @blog/gateway --ignore-scripts --no-audit --no-fund
 
 # ---- runtime: distroless, no shell, no npm, non-root ------------------------------------
@@ -84,6 +88,8 @@ COPY --from=build /repo/libs/http/package.json libs/http/
 COPY --from=build /repo/libs/http/dist libs/http/dist
 COPY --from=build /repo/libs/observability/package.json libs/observability/
 COPY --from=build /repo/libs/observability/dist libs/observability/dist
+COPY --from=build /repo/libs/redis/package.json libs/redis/
+COPY --from=build /repo/libs/redis/dist libs/redis/dist
 COPY --from=build /repo/apps/gateway/package.json apps/gateway/
 COPY --from=build /repo/apps/gateway/dist apps/gateway/dist
 

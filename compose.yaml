@@ -138,6 +138,12 @@ services:
       # nginx. It is a fact of this compose file, like `PORT`, not a personal setting.
       TRUST_PROXY_HOPS: '1'
       PORT: '3000'
+      # The host is `redis`, not `localhost` as in `.env`: inside a container, `localhost` is the
+      # container itself, where no Redis runs. Compose puts the services on one network and gives
+      # each a DNS name equal to its service name, so `redis` reaches the Redis container. The
+      # password comes from `.env` (compose fills in `${...}`, unlike Node's `--env-file`); `:?`
+      # stops compose with that message if it is missing, instead of sending an empty password.
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
     # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
     # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).
     healthcheck:

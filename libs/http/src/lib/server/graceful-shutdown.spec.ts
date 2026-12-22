@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer, type RequestListener } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { captureLogger } from '@blog/observability/testing';
 import {
@@ -17,7 +17,24 @@ interface SetupOptions {
   resources?: Resource[];
 }
 
-// Each test starts its own server, because stopping it is the whole point of the test.
+// The shutdown of a given server, with a logger and exits we can read. Used by `setup` and by
+// the one test whose server never listens.
+function shutdownOf(server: Server, resources: Resource[]) {
+  // Records every exit instead of ending the test process. A list, not one number, so a second
+  // exit would be noticed: `[0]` means "exactly one exit, with 0".
+  const exitCodes: number[] = [];
+  const log = captureLogger();
+  const shutdown = createShutdown({
+    server,
+    logger: log.logger,
+    resources,
+    exitFn: (code) => exitCodes.push(code),
+  });
+  return { shutdown, exitCodes, log };
+}
+
+// Each test starts its own server, because stopping it is the whole point of the test. Always a
+// listening one, so `url` is always a real address.
 async function setup({
   handler = (_req, res) => res.end('ok'),
   resources = [],
@@ -29,18 +46,11 @@ async function setup({
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const { port } = server.address() as AddressInfo;
 
-  // Records every exit instead of ending the test process. A list, not one number, so a second
-  // exit would be noticed: `[0]` means "exactly one exit, with 0".
-  const exitCodes: number[] = [];
-  const log = captureLogger();
-  const shutdown = createShutdown({
+  return {
     server,
-    logger: log.logger,
-    resources,
-    exitFn: (code) => exitCodes.push(code),
-  });
-
-  return { server, shutdown, exitCodes, log, url: `http://127.0.0.1:${port}` };
+    url: `http://127.0.0.1:${port}`,
+    ...shutdownOf(server, resources),
+  };
 }
 
 describe('createShutdown', () => {
@@ -141,13 +151,37 @@ describe('createShutdown', () => {
       ],
     });
 
-    // Closing a server that is already closed is an error, so this makes our own close fail.
-    await new Promise((resolve) => server.close(resolve));
+    // Makes only the shutdown's own `close()` fail. `Once`: the cleanup call below is the real
+    // one, which closes the server that is still listening.
+    vi.spyOn(server, 'close').mockImplementationOnce((callback) => {
+      callback?.(new Error('close failed'));
+      return server;
+    });
 
     await shutdown.stop('SIGTERM');
 
     expect(closed).toEqual(['redis', 'prisma']);
     expect(exitCodes).toEqual([1]);
+
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  // The gateway waits for Redis before `listen`. Ctrl+C during that wait is a normal stop, not a
+  // crash: it must exit with 0 and still close the resources. Without the `listening` check,
+  // `server.close()` fails with `ERR_SERVER_NOT_RUNNING` and the exit code becomes 1.
+  it('exits with 0 when stopped before the server listens', async () => {
+    const closed: string[] = [];
+    // A server that never listens has no connections, so no timeouts to set and nothing to clean
+    // up.
+    const { shutdown, exitCodes } = shutdownOf(createServer(), [
+      { name: 'redis', closeFn: async () => closed.push('redis') },
+      { name: 'prisma', closeFn: async () => closed.push('prisma') },
+    ]);
+
+    await shutdown.stop('SIGTERM');
+
+    expect(closed).toEqual(['redis', 'prisma']);
+    expect(exitCodes).toEqual([0]);
   });
 
   // A resource that hangs must not hold the process until Docker kills it without a log line.

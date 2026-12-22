@@ -29,7 +29,7 @@ Services (Express), each in `apps/<name>` (ADR 0005):
 
 Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
-Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check, server timeouts and graceful shutdown), `testing` (Testcontainers helpers).
+Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `redis` (the shared node-redis client factory: unconnected, logs instead of throwing, fails fast while offline), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check, server timeouts and graceful shutdown), `testing` (Testcontainers helpers).
 
 Communication rules:
 - Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
@@ -69,7 +69,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
 - Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
-- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
+- PR feature to development runs: ESLint, `nx affected` tests, `nx affected` integration tests (own `integration` job, Testcontainers), coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
@@ -94,7 +94,8 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
-- Test affected / all: `npm run test:affected` / `npm test`
+- Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
+- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`. Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
@@ -116,6 +117,7 @@ M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + H
 - Never add a dependency, service, queue or AWS resource outside the current milestone without asking. Budget is tight, so state the cost of anything that adds an AWS resource.
 - Keep this file and the Commands section current in the same PR that changes them.
 - A PR that introduces a technology also adds its entry to `docs/technologies.md`: what it does, the gap it fills next to the other tools, and where it is used.
+- A PR that changes an app's startup, request path or shutdown also updates `docs/lifecycle/<app>.md`: short tables in execution order, describing only the current code, never how it got there.
 - Run lint and affected tests before saying work is done. Report failures as they are.
 - Do not delete or overwrite files, volumes or migrations without showing the target first.
 - Prefer the simplest thing that is still production-grade, and say so when something is over-engineered.

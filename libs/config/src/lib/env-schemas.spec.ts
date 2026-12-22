@@ -1,4 +1,8 @@
-import { originListSchema, originSchema } from './env-schemas.ts';
+import {
+  originListSchema,
+  originSchema,
+  redisEnvSchema,
+} from './env-schemas.ts';
 
 describe('originSchema', () => {
   // The forms a browser really sends in `Origin`, with and without a port.
@@ -48,5 +52,47 @@ describe('originListSchema', () => {
   it('refuses the list when one entry is not an origin, and points at that entry', () => {
     const result = originListSchema.safeParse('https://a.com,example.com');
     expect(result.error?.issues.map((issue) => issue.path)).toEqual([[1], [1]]);
+  });
+});
+
+describe('redisEnvSchema', () => {
+  // The three real forms: dev mode on the host, prod-like mode in compose (the service name as
+  // host), and prod with TLS (`rediss://`).
+  it.each([
+    'redis://:secret@localhost:6379',
+    'redis://:secret@redis:6379',
+    'rediss://:secret@cache.example.com:6379',
+  ])('accepts %s', (url) => {
+    expect(redisEnvSchema.safeParse({ REDIS_URL: url }).success).toBe(true);
+  });
+
+  // Each of these would get past startup and fail only at the first Redis command, far from the
+  // config that caused it. `no host` and `a missing //` are why the schema checks `hostname`:
+  // both are valid URLs with an empty host.
+  it.each([
+    { name: 'another scheme', value: 'http://localhost:6379' },
+    { name: 'no scheme', value: 'localhost:6379' },
+    { name: 'no host', value: 'redis://' },
+    { name: 'a missing //', value: 'redis:secret@localhost' },
+    { name: 'an empty value', value: '' },
+  ])('refuses a URL with $name', ({ value }) => {
+    expect(redisEnvSchema.safeParse({ REDIS_URL: value }).success).toBe(false);
+  });
+
+  // No default on purpose: a service that needs Redis must not start without knowing where it is.
+  it('refuses a missing REDIS_URL', () => {
+    expect(redisEnvSchema.safeParse({}).success).toBe(false);
+  });
+
+  // The URL holds the password, and a config error ends up in the startup logs (and later in
+  // Sentry). If a future change made the message quote the value, for example
+  // `must be a redis URL, got ${value}`, the password would leak there. `error.message` is every
+  // issue as one string, so this checks all of them at once.
+  it('never puts the password in the error message', () => {
+    const result = redisEnvSchema.safeParse({
+      REDIS_URL: 'http://:topsecret@localhost:6379',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.message).not.toContain('topsecret');
   });
 });

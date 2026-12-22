@@ -17,6 +17,9 @@
     },
     {
       "path": "./libs/http"
+    },
+    {
+      "path": "./libs/redis"
     }
   ]
 }
