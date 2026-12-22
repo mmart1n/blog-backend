@@ -43,10 +43,18 @@ COPY libs/contracts/ libs/contracts/
 COPY libs/http/ libs/http/
 COPY libs/observability/ libs/observability/
 COPY libs/redis/ libs/redis/
+# Test helpers, needed here only because `tsc --build` follows project references. The redis
+# lib's integration test imports them, and Nx records dependencies per project, not per file, so
+# `nx sync` puts a reference to this lib into `libs/redis/tsconfig.lib.json`. Without its source,
+# `tsc --build` stops at that missing reference. It is compiled here and then left behind: the
+# runtime stage below copies only the `dist` folders the gateway runs, so neither the helpers nor
+# Testcontainers reach the image.
+COPY libs/integration-test-helpers/ libs/integration-test-helpers/
 COPY apps/gateway/ apps/gateway/
 # Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
 # not need the Nx daemon or the project graph. Project references build the libs (libs/config,
-# libs/contracts, libs/http, libs/observability, libs/redis) first.
+# libs/contracts, libs/http, libs/observability, libs/redis, libs/integration-test-helpers)
+# first.
 # The binary is called by path, not through `npx`: if it were ever missing, npx would download
 # whatever package answers to that name from the registry and run it.
 RUN ./node_modules/.bin/tsc --build apps/gateway/tsconfig.lib.json

@@ -11,6 +11,9 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../integration-test-helpers/tsconfig.lib.json"
+    },
+    {
       "path": "../observability/tsconfig.lib.json"
     }
   ],
