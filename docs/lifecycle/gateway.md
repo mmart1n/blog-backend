@@ -13,14 +13,15 @@ gateway is told to stop.
 | #   | What                                                                                                    | Why                                                                                              |
 | --- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 1.1 | Only `libs/config` reads `process.env` (ESLint rule)                                                    | One place where every value is validated; nothing reads an unchecked variable                   |
-| 1.2 | zod schemas: shared pieces (`baseEnvSchema`, `httpServerEnvSchema`, `originSchema`, `originListSchema`) combined per service | Four services share the rules, and each lists only what it uses                                  |
+| 1.2 | zod schemas: shared pieces (`baseEnvSchema`, `httpServerEnvSchema`, `redisEnvSchema`, `originSchema`, `originListSchema`) combined per service | Four services share the rules, and each lists only what it uses                                  |
 | 1.3 | Strings are converted (`PORT` to a number, `CORS_ALLOWED_ORIGINS` to an array)                          | The rest of the code gets typed values                                                           |
-| 1.4 | Defaults only where a wrong value is harmless; `PUBLIC_ORIGIN` is required                              | A wrong default origin would refuse every write without any error message                        |
-| 1.5 | Invalid values stop the start with a `ConfigError` that lists every bad variable by name, never its value | Fails at startup instead of on some later request; values can be secrets                       |
-| 1.6 | The result is frozen                                                                                    | Nothing can change the config after it was validated                                             |
+| 1.4 | Defaults only where a wrong value is harmless; `PUBLIC_ORIGIN` and `REDIS_URL` are required             | A wrong default origin would refuse every write without any error message; a guessed Redis address would only fail at the first command |
+| 1.5 | `REDIS_URL` must be `redis://` or `rediss://` (TLS) with a host                                         | It holds the password, so its error message names the rule, never the value                      |
+| 1.6 | Invalid values stop the start with a `ConfigError` that lists every bad variable by name, never its value | Fails at startup instead of on some later request; values can be secrets                       |
+| 1.7 | The result is frozen                                                                                    | Nothing can change the config after it was validated                                             |
 
 Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOWED_ORIGINS`,
-`TRUST_PROXY_HOPS`.
+`TRUST_PROXY_HOPS`, `REDIS_URL`.
 
 ## 2. Create the logger (`libs/observability`, `logging/logger.ts`)
 

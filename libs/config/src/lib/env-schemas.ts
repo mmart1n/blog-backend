@@ -62,3 +62,24 @@ export const originListSchema = z
 export const httpServerEnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
+
+/**
+ * Where Redis is, for every service that uses it (gateway, notifications, worker, ...). One URL
+ * holds the scheme, password, host and port: `redis://:password@localhost:6379`. `rediss://` (two
+ * s) turns TLS on, as ElastiCache needs in prod. No default on purpose: a guessed address would
+ * only fail later, at the first command, with a less clear error.
+ */
+export const redisEnvSchema = z.object({
+  REDIS_URL: z.url({
+    // The scheme without the `:`: `redis` or `rediss`. Refuses `http://localhost:6379`, and
+    // `localhost:6379`, which a URL parser reads as the scheme `localhost`.
+    protocol: /^rediss?$/,
+    // A real host name is required. Without this, `redis://` (no host) and
+    // `redis:secret@localhost` (missing `//`, so the "host" is empty) would still count as URLs.
+    hostname: z.regexes.hostname,
+    // Our own message, because the value holds the password: the message names the rule, never
+    // the value, so a config error in the logs leaks nothing.
+    error:
+      'must be a redis:// or rediss:// URL with a host, such as redis://:password@localhost:6379',
+  }),
+});

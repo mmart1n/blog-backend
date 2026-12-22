@@ -5,10 +5,13 @@ import {
   httpServerEnvSchema,
   originListSchema,
   originSchema,
+  redisEnvSchema,
 } from '@blog/config';
 
 export const gatewayEnvSchema = baseEnvSchema
   .extend(httpServerEnvSchema.shape)
+  // Sessions, rate limits and the response cache live in Redis.
+  .extend(redisEnvSchema.shape)
   .extend({
     // The address the site is served from, as the browser sends it in `Origin`
     // (`https://localhost` locally). Writes from it are allowed. No default on purpose: a wrong
