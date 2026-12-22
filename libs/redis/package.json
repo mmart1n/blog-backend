@@ -19,7 +19,15 @@
     "name": "redis",
     "tags": [
       "type:lib"
-    ]
+    ],
+    "targets": {
+      "test-integration": {
+        "command": "vitest run --config vitest.integration.config.mts",
+        "options": {
+          "cwd": "{projectRoot}"
+        }
+      }
+    }
   },
   "dependencies": {
     "@blog/observability": "*",
