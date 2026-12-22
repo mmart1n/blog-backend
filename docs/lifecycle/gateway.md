@@ -21,7 +21,7 @@ gateway is told to stop.
 | 1.7 | The result is frozen                                                                                    | Nothing can change the config after it was validated                                             |
 
 Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOWED_ORIGINS`,
-`TRUST_PROXY_HOPS`, `REDIS_URL`.
+`TRUST_PROXY_HOPS`, `REDIS_URL`, `RATE_LIMIT_DEFAULT_PER_MINUTE`.
 
 ## 2. Create the logger (`libs/observability`, `logging/logger.ts`)
 

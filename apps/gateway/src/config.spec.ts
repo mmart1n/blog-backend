@@ -18,15 +18,18 @@ describe('loadConfig', () => {
     vi.unstubAllEnvs();
   });
 
-  // The safe defaults are part of the security design: trust no proxy, allow no extra origins.
+  // The safe defaults are part of the security design: trust no proxy, allow no extra origins,
+  // and the ADR 0006 limit when nobody tuned it.
   it('uses defaults', () => {
     vi.stubEnv('PORT', undefined);
     vi.stubEnv('TRUST_PROXY_HOPS', undefined);
     vi.stubEnv('CORS_ALLOWED_ORIGINS', undefined);
+    vi.stubEnv('RATE_LIMIT_DEFAULT_PER_MINUTE', undefined);
 
     expect(loadConfig()).toMatchObject({
       PORT: 3000,
       TRUST_PROXY_HOPS: 0,
+      RATE_LIMIT_DEFAULT_PER_MINUTE: 300,
       CORS_ALLOWED_ORIGINS: [],
     });
   });
@@ -34,6 +37,38 @@ describe('loadConfig', () => {
   it('rejects an invalid PORT', () => {
     vi.stubEnv('PORT', 'abc');
     expect(() => loadConfig()).toThrow(ConfigError);
+  });
+
+  // Environment variables are always strings. `toBe(1)` fails for the string '1', so this proves
+  // the value is converted, and the limiter gets a number it can compare a count with.
+  // '1' on purpose: the smallest value allowed, so it also proves `.min(1)` lets it through.
+  it('reads RATE_LIMIT_DEFAULT_PER_MINUTE as a number', () => {
+    vi.stubEnv('RATE_LIMIT_DEFAULT_PER_MINUTE', '1');
+
+    expect(loadConfig().RATE_LIMIT_DEFAULT_PER_MINUTE).toBe(1);
+  });
+
+  // Every value here would either 429 the whole API (0, and '' which becomes 0) or mean nothing.
+  // A typo in `.env` must stop the start, not take the site down once it is running.
+  it.each([
+    ['0', 'would answer every request with 429'],
+    ['', 'is 0 after Number()'],
+    ['-5', 'is negative'],
+    ['1.5', 'is not a whole number'],
+    ['abc', 'is not a number'],
+  ])('rejects RATE_LIMIT_DEFAULT_PER_MINUTE=%j, which %s', (value) => {
+    vi.stubEnv('RATE_LIMIT_DEFAULT_PER_MINUTE', value);
+    expect(() => loadConfig()).toThrow(ConfigError);
+  });
+
+  // 0 is the safe value for hops (trust no proxy), so setting it must work. 'uses defaults' cannot
+  // catch a wrong minimum here: zod does not check a default against `.min()`, only a value that
+  // was actually set. Checking the value, not just "does not throw": the test must also fail if
+  // the 0 were turned into something else.
+  it('accepts TRUST_PROXY_HOPS=0 set explicitly', () => {
+    vi.stubEnv('TRUST_PROXY_HOPS', '0');
+
+    expect(loadConfig()).toMatchObject({ TRUST_PROXY_HOPS: 0 });
   });
 
   // No default on purpose: a wrong public origin would refuse every write, so a missing one must
