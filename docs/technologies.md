@@ -63,6 +63,14 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** sends HTTP requests to an Express app in tests without opening a real port.
 - **Where:** gateway route tests.
 
+**Testcontainers**
+- **What:** starts real services (Redis now; Postgres, OpenSearch later) in Docker from inside a test, on a free random port, and removes them when the tests end.
+- **Gap it fills:** unit tests fake the outside world, so they cannot prove that the code works with the real thing: the real protocol, real errors, real reconnects. A shared database or Redis that every test run uses leaves data behind and breaks when two runs overlap. Each Testcontainers run gets its own fresh container.
+- **Where:** files ending in `.integration.spec.ts`, run by each project's `test-integration` target (`vitest.integration.config.mts`): `npm run test:integration`, and the `integration` job in CI. First user: `libs/redis` (commands, the connection name, an outage and recovery). Needs Docker running; `npm test` does not.
+- **Cleanup:** a small extra container, Ryuk, watches the test process and removes every container it started, even if the tests crash. So `docker ps` is empty after a run.
+- **Pitfall: a restart changes the port.** `container.restart()` maps the container to a new random host port, so a client still pointing at the old one never reconnects. The outage test stops the container and starts a new one on the same host port instead.
+- **Pitfall: slow first start.** The first run pulls the image, which can take longer than a normal test timeout. The integration config gives hooks 120 s and tests 30 s.
+
 **Spies (`vi.spyOn`) and when to use them** (testing practice)
 - **What:** `vi.spyOn(object, 'method')` swaps a method on an existing object for a wrapper that records every call (how often, with which arguments). By default it still calls the real method. Adding `.mockImplementation(...)` replaces the real method too, for example to silence it.
 - **When to use one:**
@@ -113,7 +121,7 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 ## CI
 
 **GitHub Actions**
-- **What:** runs the checks on every PR: format, lint, typecheck, build, tests with coverage, the coverage gate, Sonar, CodeQL, the PR title check (Conventional Commits) and the PR source check (only `development` and `hotfix/*` into `main`).
+- **What:** runs the checks on every PR: format, lint, typecheck, build, tests with coverage, the coverage gate, integration tests (their own job, with Docker for Testcontainers), Sonar, CodeQL, the PR title check (Conventional Commits) and the PR source check (only `development` and `hotfix/*` into `main`).
 - **Why:** checks that run on every PR, and that the rulesets make required, cannot be skipped by forgetting them locally. ADR 0004 and ADR 0007.
 
 ## Local environment
@@ -139,6 +147,19 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 **Redis**
 - **What:** in-memory data store.
 - **Why:** fast shared state that every gateway replica sees: sessions (M5), rate-limit counters (M4), cache, pub/sub for WebSocket fan-out (M13) and locks for scheduled jobs (M11). In AWS this is ElastiCache.
+- **Commands and how they map to node-redis:** [learning/redis.md](learning/redis.md).
+
+**node-redis (`@redis/client`)**
+- **What:** the Node client for Redis: opens the connection, sends commands (`client.set(...)`, `client.get(...)`) and reconnects by itself after an outage.
+- **Gap it fills:** Redis speaks its own protocol over TCP, not HTTP. The client turns it into promise-returning methods with TypeScript types. We depend on `@redis/client`, the core of the `redis` package, without the modules (JSON, search, time series) we never load. ADR 0017.
+- **Where:** `libs/redis`. Services never call `createClient` themselves: `createRedisClient` sets the shared behaviour (fail fast, logging), and `connectWithin` waits for Redis only briefly at startup. The gateway is the first user (`main.ts`).
+- **Pitfall: no `'error'` listener kills the process.** The client is a Node EventEmitter and emits `'error'` on every failed connection attempt. With no listener, Node throws it, and one Redis restart crashes the service. The factory always adds one.
+- **Pitfall: the offline queue hangs requests.** By default a command sent while disconnected waits in memory until Redis is back. During an outage every request that touches Redis hangs, and memory grows. We turn it off (`disableOfflineQueue: true`), so commands fail at once with `ClientOfflineError`.
+- **Pitfall: `connect()` does not give up.** It keeps retrying until Redis answers, so `await client.connect()` at startup blocks the service forever while Redis is down. `connectWithin` races it against a timer.
+- **Pitfall: two different "offline" errors.** A client that was never connected rejects every command with `ClientClosedError`; one that is connected but lost Redis rejects with `ClientOfflineError`. A test that never calls `connect()` passes for the wrong reason. Ours makes a real, failing connection attempt first.
+- **Pitfall: one error log per retry.** The client fails again every 2 s during an outage. Logging each one at `error` floods the logs and Sentry, so only the first one of an outage is an `error`.
+- **Pitfall: eviction deletes sessions.** ElastiCache's default `maxmemory-policy` is `volatile-lru`, which deletes keys with a TTL when memory is full: users are logged out and rate limits reset, with no error. Ours must be `noeviction` (ADR 0017).
+- **Pitfall: the password is in the URL.** `REDIS_URL` holds it, so the URL is never logged, and the config error for a bad value does not print it. Node's `--env-file` does not expand `${VAR}`, so `.env` repeats the password instead of referring to `REDIS_PASSWORD`; Compose does expand it in `compose.yaml`.
 
 **Floci**
 - **What:** local emulator for the AWS services (Cognito, S3, SNS, SQS, DynamoDB, SES, Lambda) on one port.
