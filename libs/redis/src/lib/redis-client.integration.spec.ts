@@ -4,6 +4,7 @@ import {
   type StartedRedisContainer,
 } from '@testcontainers/redis';
 import { captureLogger } from '@blog/observability/testing';
+import { connectWithin } from './connect-within.ts';
 import { createRedisClient, type RedisClient } from './redis-client.ts';
 
 const IMAGE = 'redis:8-alpine';
@@ -56,6 +57,26 @@ describe('createRedisClient against a real Redis', () => {
   // (`CLIENT GETNAME`), which is what `CLIENT LIST` will show in production.
   it('names the connection on the server', async () => {
     await expect(client.clientGetName()).resolves.toBe('integration-test');
+  });
+
+  // The other half of the startup rule: when Redis is there, `connectWithin` reports `true`, so
+  // the service starts without the "Redis not reachable" warning. Its own client, because the
+  // one from `beforeEach` is already connected, and `connect()` twice is an error.
+  it('connectWithin reports a connection made in time', async () => {
+    const fresh = createRedisClient({
+      url: container.getConnectionUrl(),
+      name: 'integration-test',
+      logger: captureLogger().logger,
+    });
+    try {
+      // 5 s is only the upper limit: it resolves as soon as the connection is up, in a few ms
+      // here. Generous so a slow CI machine can't fail it, and below the 30 s `testTimeout`, so
+      // a real problem shows as "expected true" instead of a generic timeout.
+      await expect(connectWithin(fresh, 5_000)).resolves.toBe(true);
+    } finally {
+      // `finally`, so a failed assertion doesn't leave the client connected.
+      fresh.destroy();
+    }
   });
 });
 
