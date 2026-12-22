@@ -105,17 +105,21 @@ Middleware runs in the order it is registered. This is also the path every reque
 | 7.5.1 | Level from the result: `error` for 5xx or a failure, `warn` for 4xx, `info` otherwise                               | Problems stand out; alerts can trigger on `error`                                                       |
 | 7.5.2 | Skips `/health/*` (probes); `/api/v1/health` is still logged                                                        | Probes run every few seconds and would bury the real requests                                           |
 | 7.5.3 | Serializers log only method, URL, user agent and status, never headers                                              | An allowlist: a new secret header is never logged by accident                                           |
-| 7.6  | CORS: `origin` = `CORS_ALLOWED_ORIGINS` (empty by default), `credentials: true`, `allowedHeaders` `Content-Type`, `Accept-Language`, `X-CSRF-Token`; `exposedHeaders` `X-Request-Id` (each header in [7.6 in detail](#76-in-detail-cors-headers)) | Decides which other sites may **read** responses; it blocks nothing. Our own FE is same-origin and needs no CORS. Before 7.7, so an allowed site can read the 403 too |
+| 7.6  | CORS: `origin` = `CORS_ALLOWED_ORIGINS` (empty by default), `credentials: true`, `allowedHeaders` `Content-Type`, `Accept-Language`, `X-CSRF-Token`; `exposedHeaders` `X-Request-Id`, `Retry-After`, `RateLimit`, `RateLimit-Policy` (each header in [7.6 in detail](#76-in-detail-cors-headers)) | Decides which other sites may **read** responses; it blocks nothing. Our own FE is same-origin and needs no CORS. Before 7.7 and 7.8, so an allowed site can read the 403 and the 429 too. Answers preflight `OPTIONS` itself, so 7.8 never counts them |
 | 7.7  | Origin check (CSRF): every method except the safe ones (GET, HEAD, OPTIONS; why in [7.7 in detail](#77-in-detail-safe-methods)) needs an `Origin` exactly equal to `PUBLIC_ORIGIN` or a CORS origin, otherwise `403 ORIGIN_NOT_ALLOWED`; a missing `Origin` is refused | Stops another site from making the user's browser send writes with our cookies, login CSRF included. Exact match: a "starts with" check would let in `https://localhost.evil.com` |
-| 7.8  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 7.7, so a forged request is refused before its body is read |
-| 7.9  | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [7.9 in detail](#79-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
-| 7.10 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
-| 7.11 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
-| 7.11.1 | Our `AppError`s are sent as they are; bad JSON becomes 400 `MALFORMED_JSON`, a too-large body 413; anything else is a 500 without details | An unknown error's message can leak SQL, paths or host names                                            |
-| 7.11.2 | `type` links to the code in `docs/errors.md`; `instance` is `urn:uuid:<correlationId>`                              | A user who reports an error gives us the id to search the logs for                                      |
-| 7.11.3 | `title` in the client's language, chosen by `negotiateLocale` (`libs/http`, [7.11.3 in detail](#7113-in-detail-negotiatelocale)), plus `Vary: Accept-Language` and `Content-Language` | `Vary`: a cache never serves the Bulgarian error to an English user. `Content-Language`: says which language was actually sent, which may be the fallback |
-| 7.11.4 | For a 5xx, the original error goes to the request logger (`res.err`) instead of a log line of its own              | "Log once": one line per request, with the real stack                                                   |
-| 7.11.5 | If the response has already started, the error is passed on to Express, which closes the connection                | A status and body can no longer be sent                                                                 |
+| 7.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute per IP address (`req.ip` from 7.2), counted in Redis under `rl:default:<ip>` | Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
+| 7.8.1 | Every `/api` response carries `RateLimit` and `RateLimit-Policy`; over the limit: `429 RATE_LIMITED` problem+json with `Retry-After` | The FE knows how much is left and when to retry |
+| 7.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage (ADR 0006). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
+| 7.8.3 | After 7.7, before 7.9                                                                                                 | A forged write is refused without a trip to Redis; a request over the limit is refused before its body is read |
+| 7.9  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 7.7, so a forged request is refused before its body is read |
+| 7.10 | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [7.10 in detail](#710-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
+| 7.11 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
+| 7.12 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
+| 7.12.1 | Our `AppError`s are sent as they are; bad JSON becomes 400 `MALFORMED_JSON`, a too-large body 413; anything else is a 500 without details | An unknown error's message can leak SQL, paths or host names                                            |
+| 7.12.2 | `type` links to the code in `docs/errors.md`; `instance` is `urn:uuid:<correlationId>`                              | A user who reports an error gives us the id to search the logs for                                      |
+| 7.12.3 | `title` in the client's language, chosen by `negotiateLocale` (`libs/http`, [7.12.3 in detail](#7123-in-detail-negotiatelocale)), plus `Vary: Accept-Language` and `Content-Language` | `Vary`: a cache never serves the Bulgarian error to an English user. `Content-Language`: says which language was actually sent, which may be the fallback |
+| 7.12.4 | For a 5xx, the original error goes to the request logger (`res.err`) instead of a log line of its own              | "Log once": one line per request, with the real stack                                                   |
+| 7.12.5 | If the response has already started, the error is passed on to Express, which closes the connection. Headers set before the error (such as `Retry-After` from 7.8.1) are kept | A status and body can no longer be sent                                                                 |
 
 ### 7.3 in detail: helmet headers
 
@@ -167,7 +171,7 @@ What the `cors` middleware (2.8.6) sends with our options. "Listed site" means a
 | `Access-Control-Allow-Origin`      | the request comes from a listed site | that one origin, for example `https://other.example` | The browser lets that site's page read the answer. The header can name only one origin, so `cors` echoes back the one that matched. A site not on the list gets no such header, and the browser hides the answer from it |
 | `Vary`                             | always                        | `Origin`                                 | The answer differs by who asks, so a cache must not give one site's answer (with its `Allow-Origin`) to another |
 | `Access-Control-Allow-Credentials` | always                        | `true`                                   | A listed site may send our cookies (the M5 session) and read the answer. Browsers refuse this together with `Allow-Origin: *`, which is why the list is always explicit. Harmless for other sites: without `Allow-Origin` the browser ignores it |
-| `Access-Control-Expose-Headers`    | always                        | `X-Request-Id`                           | A page from another origin can read only a few basic response headers by default. This adds the correlation id, so a listed site's FE can show it in an error message |
+| `Access-Control-Expose-Headers`    | always                        | `X-Request-Id, Retry-After, RateLimit, RateLimit-Policy` | A page from another origin can read only a few basic response headers by default. This adds the correlation id, so a listed site's FE can show it in an error message, and the rate-limit headers, so it can read when to retry after a 429 |
 | `Access-Control-Allow-Methods`     | preflight only                | `GET,HEAD,PUT,PATCH,POST,DELETE`         | The `cors` default: the methods a listed site may use                                            |
 | `Access-Control-Allow-Headers`     | preflight only                | `Content-Type,Accept-Language,X-CSRF-Token` | The request headers a listed site may send: exactly the ones the API reads. Without the list, `cors` would allow whatever the preflight asks for |
 
@@ -202,7 +206,7 @@ The list names the safe methods, not the unsafe ones. So an unexpected method (`
 counts as a write and is checked: fail closed. The price is a rule for every route we write: a
 `GET` must never change data, otherwise it would bypass this check.
 
-### 7.9 in detail: health routes
+### 7.10 in detail: health routes
 
 Docker and Kubernetes keep asking each container two questions, called **probes**, and act on the
 answer:
@@ -229,7 +233,7 @@ gateway. The probes are therefore reachable only from inside (Docker and Kuberne
 container directly), and nobody on the internet can call them or learn from them. Anyone who wants
 the public status uses `/api/v1/health`.
 
-### 7.11.3 in detail: `negotiateLocale`
+### 7.12.3 in detail: `negotiateLocale`
 
 Picks the language of the error `title` from the request's `Accept-Language` header. The FE sets
 this header to the language its UI shows, so an English page gets English errors even in a browser

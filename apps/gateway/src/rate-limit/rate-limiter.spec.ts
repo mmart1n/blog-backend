@@ -1,10 +1,15 @@
 import express from 'express';
-import { MemoryStore, type Store } from 'express-rate-limit';
+import { MemoryStore, type Options, type Store } from 'express-rate-limit';
 import request from 'supertest';
 import { ErrorCode, PROBLEM_CONTENT_TYPE } from '@blog/contracts';
 import { errorHandler } from '@blog/http';
 import { captureLogger } from '@blog/observability/testing';
-import { createRateLimiter, type RateLimitPolicy } from './rate-limiter.ts';
+import type { RedisClient } from '@blog/redis';
+import {
+  createRateLimiter,
+  createRedisStore,
+  type RateLimitPolicy,
+} from './rate-limiter.ts';
 
 /**
  * A store that fails the way our Redis store does during an outage: the Redis client refuses
@@ -193,5 +198,38 @@ describe('createRateLimiter', () => {
 
       expect(response.status).toBe(429);
     });
+  });
+});
+
+// What happens inside Redis (the Lua script, `NOSCRIPT` after a restart, two gateway instances
+// sharing one count) needs a real Redis: that is in the integration tests. This checks the part
+// our code decides, without any Redis: the store sends its commands through the Redis client it
+// was given, under the limiter's own key prefix.
+describe('createRedisStore', () => {
+  // If the prefix were lost or the same for every limiter, all limits would count into one key:
+  // every ordinary request would also use up the 5 login attempts.
+  it('counts through our Redis client, under the limiter name as prefix', async () => {
+    // A fake Redis client: only `sendCommand`, the one method the store uses. It records every
+    // command and answers like Redis would:
+    // - `SCRIPT LOAD ...` (the store loading its Lua script): the script's hash, here 'sha'.
+    // - Anything else, here the `EVALSHA` that counts: `[count, ms left in the window]`.
+    // `as unknown as RedisClient`: the real type has hundreds of methods the store never calls.
+    // The double cast says on purpose "this object stands in for that type".
+    const sendCommand = vi.fn((args: string[]) =>
+      Promise.resolve(args[0] === 'SCRIPT' ? 'sha' : [1, 60_000]),
+    );
+    const fakeRedis = { sendCommand } as unknown as RedisClient;
+    const store = createRedisStore(fakeRedis, 'test');
+
+    // `init` is what `express-rate-limit` calls when a limiter is built: the store loads its
+    // script and learns the window. The cast: `init` wants all the limiter's options, and the
+    // store reads only `windowMs`.
+    await store.init?.({ windowMs: 60_000 } as Options);
+    await store.increment('1.2.3.4');
+
+    // One of the commands sent counted the key `rl:test:1.2.3.4`: our prefix, then the IP.
+    expect(sendCommand.mock.calls).toContainEqual([
+      expect.arrayContaining(['EVALSHA', 'rl:test:1.2.3.4']),
+    ]);
   });
 });

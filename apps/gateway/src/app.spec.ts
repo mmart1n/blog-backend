@@ -1,3 +1,4 @@
+import { MemoryStore } from 'express-rate-limit';
 import request from 'supertest';
 import { createLogger } from '@blog/observability';
 import {
@@ -23,6 +24,11 @@ const buildApp = (options: Partial<AppOptions> = {}) =>
     logger: silentLogger,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
+    // Counts in memory, so these tests need no Redis. A new store for every limiter, because
+    // `express-rate-limit` refuses one store shared by two limiters. A limit no test here comes
+    // near, so only the rate-limit tests ever see a 429.
+    rateLimitStore: () => new MemoryStore(),
+    rateLimitDefaultPerMinute: 1000,
     ...options,
   });
 
@@ -85,6 +91,8 @@ describe('gateway request logging', () => {
     logger,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
+    rateLimitStore: () => new MemoryStore(),
+    rateLimitDefaultPerMinute: 1000,
   });
 
   beforeEach(() => {
@@ -295,5 +303,102 @@ describe('gateway CORS', () => {
     const res = await request(app).get('/api/v1/health').set('Origin', LISTED);
 
     expect(res.headers['vary']).toContain('Origin');
+  });
+});
+
+// The limiter itself is tested in `rate-limit/rate-limiter.spec.ts`. These prove the gateway uses
+// it the way ADR 0006 asks: on `/api` only, with the right store, readable by an allowed site.
+// Every test that needs a 429 asks for a limit of 1 itself, so it takes two requests, and the
+// rest of this file keeps `buildApp`'s high default.
+describe('gateway rate limiting', () => {
+  // The limiter is registered on `/api`, so the API's own routes count. If it were registered
+  // on a path that matches nothing (a typo, or `/api/*`, which Express 5 rejects), no request
+  // would ever be limited and nothing else would fail.
+  it('answers 429 under /api once the default limit is used up', async () => {
+    const app = buildApp({ rateLimitDefaultPerMinute: 1 });
+
+    await request(app).get('/api/v1/health');
+    const res = await request(app).get('/api/v1/health');
+
+    expect(res.status).toBe(429);
+  });
+
+  // Docker and Kubernetes call the probes every few seconds. A 429 there would make a healthy
+  // container look broken and get it restarted. The second request would be over a limit of 1,
+  // so a 200 proves the probes are not counted at all. And no `RateLimit` header proves the
+  // limiter never even ran. Lowercase: supertest gives every header name in lowercase, so
+  // `'rateLimit'` would never exist and the check would always pass.
+  it.each(['/health/live', '/health/ready'])(
+    'never limits the probe %s',
+    async (path) => {
+      const app = buildApp({ rateLimitDefaultPerMinute: 1 });
+
+      await request(app).get(path);
+      const res = await request(app).get(path);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['ratelimit']).toBeUndefined();
+    },
+  );
+
+  // The policy name comes from `app.ts`. Once M5 adds `login`, the FE tells the two limits apart
+  // by this name. The header is on every `/api` response, so one request is enough.
+  it('names the default limit in RateLimit-Policy', async () => {
+    const res = await request(buildApp()).get('/api/v1/health');
+
+    expect(res.headers['ratelimit-policy']).toContain('"default"');
+  });
+
+  // A page from another allowed site can read only a few "safe" response headers, unless CORS
+  // lists the others in `Access-Control-Expose-Headers`. Without them, that site's FE would get
+  // the 429 but could not read when to retry.
+  // Split into a list, not `toContain` on the whole string: `'RateLimit'` is also part of
+  // `'RateLimit-Policy'`, so a substring check would pass with `RateLimit` itself missing.
+  it('lets a page from an allowed site read the rate-limit headers', async () => {
+    const res = await request(
+      buildApp({ corsOrigins: ['https://other.example'] }),
+    )
+      .get('/api/v1/health')
+      .set('Origin', 'https://other.example');
+
+    const exposed = String(res.headers['access-control-expose-headers']).split(
+      ',',
+    );
+    expect(exposed).toEqual(
+      expect.arrayContaining(['Retry-After', 'RateLimit', 'RateLimit-Policy']),
+    );
+  });
+
+  // Before some cross-site requests, the browser first asks "may I?" with an `OPTIONS` request
+  // (the preflight). CORS answers it before the limiter runs. If preflights counted, every API
+  // call from an allowed site would count twice, and reach the limit at half the requests.
+  // With a limit of 1, the `GET` after the preflight would get 429 if the preflight had counted.
+  it('does not count CORS preflight requests', async () => {
+    const app = buildApp({
+      corsOrigins: ['https://other.example'],
+      rateLimitDefaultPerMinute: 1,
+    });
+
+    await request(app)
+      .options('/api/v1/health')
+      .set('Origin', 'https://other.example')
+      .set('Access-Control-Request-Method', 'GET');
+    const res = await request(app)
+      .get('/api/v1/health')
+      .set('Origin', 'https://other.example');
+
+    expect(res.status).toBe(200);
+  });
+
+  // `app.ts` names the limiter once and asks for its store by that name. In `main.ts`, that name
+  // becomes the Redis key prefix (`rl:default:...`), so a wrong or missing name would mix the
+  // counts of different limits. No request is needed: the store is asked for once, while the app
+  // is built.
+  it('asks for one store per limiter, by the limiter name', () => {
+    const storeFactory = vi.fn(() => new MemoryStore());
+
+    buildApp({ rateLimitStore: storeFactory });
+
+    expect(storeFactory).toHaveBeenCalledWith('default');
   });
 });

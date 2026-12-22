@@ -4,6 +4,7 @@ import { connectWithin, createRedisClient } from '@blog/redis';
 import { createLogger, registerCrashHandlers } from '@blog/observability';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
+import { createRedisStore } from './rate-limit/rate-limiter.ts';
 
 // How long the start waits for Redis before it listens without it. Long enough for a Redis that
 // starts at the same time (a few hundred ms locally), short enough that a Redis that is really
@@ -63,6 +64,11 @@ const app = createApp({
   // Who may read answers from another origin: only the other sites.
   corsOrigins: config.CORS_ALLOWED_ORIGINS,
   readinessChecks: [checkReady],
+  // Rate-limit counts live in Redis, so every gateway instance shares them. Each limiter gets its
+  // own store, under its own key prefix (`rl:default:...`). The Redis client is not connected
+  // yet at this point, and needs not be: a store only sends commands when requests arrive.
+  rateLimitStore: (name) => createRedisStore(redis, name),
+  rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
 });
 
 // An Express app is a function that takes a request and a response, which is exactly what the
