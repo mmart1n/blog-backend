@@ -1235,7 +1235,8 @@ try {
 
 The watch belongs to the **connection**, not to your function. If two requests share one client
 and both call `watch` at the same time, they disturb each other. For code like this under load,
-node-redis offers a pool (`createClientPool`), so each attempt gets its own connection. In practice
+node-redis offers a [pool](glossary.md#connection-pool) (`createClientPool`), so each attempt gets
+its own connection. In practice
 a Lua script or `DELEX` is usually simpler ([WATCH or Lua?](#watch-or-lua)).
 
 ### Lua: EVAL

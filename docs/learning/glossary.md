@@ -97,6 +97,50 @@ must be cluster-aware, so it sends each command to the server that holds that ke
 An open network line between a client and a server (a TCP connection). Opening one is slow, so
 clients keep it open and send many commands through it.
 
+### Connection pool
+
+A set of already-open [connections](#connection) to **one** target, which the code borrows and gives
+back instead of opening a new connection per request. One pool per target: talking to three
+servers means three pools.
+
+Why: opening a connection costs a TCP handshake, then [TLS](#tls), then logging in, which can be
+several [round trips](#round-trip) before the first query. The server also has limits: PostgreSQL
+allows 100 connections by default, and each one costs it memory.
+
+| Pool                            | One pool per                     | Example                                                                                                                 |
+| ------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Browser (you know this one)     | origin (scheme + host + port)    | Chrome keeps up to 6 connections per origin over HTTP/1.1: the queued requests you see in the Network tab               |
+| Node `fetch` / `http.Agent`     | origin                           | Calls to `api.a.com` and `api.b.com` use two separate pools                                                             |
+| Prisma (PostgreSQL)             | database URL                     | Opens a handful of connections at startup and reuses them                                                               |
+| node-redis                      | Redis URL                        | No pool by default, just **one** connection (see below)                                                                 |
+
+How it's managed, in this order:
+
+1. **Borrow:** a query asks the pool for a free connection.
+2. **Wait if all are busy:** the request waits in a queue. If it waits too long (the acquire
+   timeout), it fails, so a slow database can't make requests hang forever.
+3. **Use and give back:** after the query the connection returns to the pool, still open, for the
+   next request.
+4. **Housekeeping:** a maximum size, idle connections closed after a while, dead ones thrown away
+   and replaced.
+
+You rarely write this yourself: Prisma and `fetch` do it, and you only set the size.
+
+Two classic mistakes:
+
+- **Too many in total:** pool size × number of [instances](#instance) must stay under the server's
+  limit. 4 instances × 30 connections = 120, more than PostgreSQL's default 100, so some are
+  refused.
+- **Leaks:** borrowing a connection and never giving it back, for example when an error skips the
+  release. The pool slowly empties and every request ends up waiting.
+
+Why node-redis needs only one connection: Redis answers commands in the order they arrive, and very
+fast, so commands from many requests can share one connection, one after another, and the answers
+come back in the same order. One connection handles tens of thousands of commands a second. You
+need a second connection, or a pool (`createClientPool`), only when a command ties the connection
+up: `SUBSCRIBE`, a blocking read such as `XREADGROUP BLOCK`, or `WATCH`, whose state belongs to the
+connection.
+
 ### Consumer
 
 A program that reads messages from a queue or stream and does the work they describe, for example
