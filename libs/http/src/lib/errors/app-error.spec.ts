@@ -3,6 +3,8 @@ import {
   AppError,
   type AppErrorOptions,
   NotFoundError,
+  ServiceUnavailableError,
+  TooManyRequestsError,
   ValidationError,
 } from './app-error.ts';
 
@@ -87,6 +89,51 @@ describe('ValidationError', () => {
 
   it('is an AppError, so the error middleware recognises it', () => {
     // Otherwise a validation failure would be answered as a generic 500.
+    expect(error).toBeInstanceOf(AppError);
+  });
+});
+
+describe('TooManyRequestsError', () => {
+  // One instance for all tests, as above: its fields are `readonly`.
+  const error = new TooManyRequestsError();
+
+  it('is a 429 RATE_LIMITED', () => {
+    // The status is what makes clients wait and retry; a 403 would tell them to give up for good.
+    // The code is what the FE branches on to show "try again in N s".
+    expect(error.status).toBe(429);
+    expect(error.code).toBe(ErrorCode.RATE_LIMITED);
+  });
+
+  it('is an AppError, so the error middleware recognises it', () => {
+    // Otherwise every rate-limited request would be answered as a generic 500.
+    expect(error).toBeInstanceOf(AppError);
+  });
+});
+
+describe('ServiceUnavailableError', () => {
+  // Stands in for Redis's `ClientOfflineError`, the cause in the fail-closed case.
+  const cause = new Error('The client is offline');
+  const error = new ServiceUnavailableError(ErrorCode.RATE_LIMIT_UNAVAILABLE, {
+    cause,
+  });
+
+  it('is a 503 with the code it was given', () => {
+    // The class fixes the status and takes the code, so later dependencies (an open circuit
+    // breaker) reuse it with their own code. A 500 instead would say "bug" and page someone for
+    // what is a known, temporary outage.
+    expect(error.status).toBe(503);
+    expect(error.code).toBe(ErrorCode.RATE_LIMIT_UNAVAILABLE);
+  });
+
+  it('keeps the error that made the dependency count as down as its cause', () => {
+    // Without the cause, the log line would show a 503 and no reason for it. `toBe`, not
+    // `toEqual`: it must be the very same object, with its own class and stack. `toEqual` would
+    // also pass for a different `Error` that only has the same message.
+    expect(error.cause).toBe(cause);
+  });
+
+  it('is an AppError, so the error middleware recognises it', () => {
+    // Otherwise a fail-closed refusal would be answered as a generic 500.
     expect(error).toBeInstanceOf(AppError);
   });
 });

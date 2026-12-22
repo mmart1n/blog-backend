@@ -79,3 +79,23 @@ The body is larger than the API accepts (100 KB for JSON). The server stops read
 A write (`POST`, `PUT`, `PATCH`, `DELETE`) did not come from an allowed site. Every write must carry an `Origin` header naming the site's own address or one of the configured CORS origins; a missing header is refused too. This is the defence against cross-site request forgery (CSRF): another site cannot make a visitor's browser change anything here. Reads (`GET`) are not affected. Nothing was changed.
 
 Browsers add the header by themselves, so the site's own pages never get this error. Tools such as Postman and curl do not: add `Origin: https://localhost` (locally) to their writes.
+
+## RATE_LIMITED
+
+**Status:** 429
+
+Too many requests in a short time. Each group of endpoints has its own limit (ADR 0006): for example 300 requests a minute for most of the API, far fewer for login. The limit is counted per user, or per IP address for visitors who are not logged in. The request was not processed.
+
+The response says when to try again:
+- **`Retry-After`**: the number of seconds to wait. After that, the same request works again.
+- **`RateLimit`** and **`RateLimit-Policy`**: how much of the limit is left, and which limit this is (the IETF draft format).
+
+For the FE: show "Too many attempts, try again in N seconds" with N from `Retry-After`, and do not retry before then. Retrying sooner only counts against the limit again.
+
+## RATE_LIMIT_UNAVAILABLE
+
+**Status:** 503
+
+The server cannot check the rate limit right now, and this endpoint refuses rather than run without one. Only endpoints that would be dangerous without a limit do this: login, registration, password reset and new translations. Everything else keeps working during the outage. Nothing was processed, so sending the same request again is safe.
+
+For the FE: show "This is unavailable right now, try again in a moment". The cause is on the server side, so there is nothing for the user to fix.

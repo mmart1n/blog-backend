@@ -27,6 +27,13 @@ export const errorCodeSchema = z.enum([
   // A write (POST, PUT, PATCH, DELETE) came without an `Origin` on the allowlist: the CSRF defence.
   // Our own FE never gets it; a forged request from another site always does.
   'ORIGIN_NOT_ALLOWED',
+  // 429: too many requests in the limit's time window. The FE waits for `Retry-After` seconds;
+  // the same request works again after that.
+  'RATE_LIMITED',
+  // 503: Redis is down, so the limit cannot be checked, and this endpoint refuses rather than run
+  // without it (fail closed: login, password reset, new translations). Nothing was processed, so
+  // retrying later is safe.
+  'RATE_LIMIT_UNAVAILABLE',
 ]);
 
 /**

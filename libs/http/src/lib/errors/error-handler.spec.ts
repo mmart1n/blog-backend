@@ -8,7 +8,11 @@ import {
 } from '@blog/contracts';
 import { correlationMiddleware, requestLogger } from '@blog/observability';
 import { captureLogger, UUID_V7_PATTERN } from '@blog/observability/testing';
-import { NotFoundError, ValidationError } from './app-error.ts';
+import {
+  NotFoundError,
+  TooManyRequestsError,
+  ValidationError,
+} from './app-error.ts';
 import { errorHandler, notFoundHandler } from './error-handler.ts';
 
 /** The fields of pino's standard error serializer that these tests read from the log line. */
@@ -88,9 +92,25 @@ function buildApp({
   });
   // An error that happens to carry a `type` we do not handle (some libraries set one).
   app.get('/typed-error', () => {
+    // `Object.assign(target, extra)` copies the fields of `extra` onto `target` and returns that
+    // same object. So this throws a real `Error` (message and stack, as the handler gets from a
+    // library in real life) that also carries `type`: the same shape as a body-parser error. That
+    // is the point of the test, because the handler must tell the two apart by the value of
+    // `type`, not by whether it is there.
+    // Why not simpler: `error.type = ...` on a plain `Error` does not compile, because `Error` has
+    // no `type` field. A plain object `{ type: 'constructor' }` is not an `Error`, so the test
+    // would no longer show what happens to a real library error. A small `class extends Error`
+    // works, but is four extra lines for one test.
+    // Why `'constructor'` is the value: see the test that calls this route.
     throw Object.assign(new Error('some library error'), {
       type: 'constructor',
     });
+  });
+  // Does what the rate-limit library does over the limit: sets `Retry-After` on the response
+  // first, then hands an error to the error handler.
+  app.get('/rate-limited', (_req, res) => {
+    res.set('Retry-After', '42');
+    throw new TooManyRequestsError();
   });
 
   app.use(notFoundHandler());
@@ -189,6 +209,20 @@ describe('errorHandler', () => {
 
       expect(validation.body.errors).toEqual([validationIssue]);
       expect(notFound.body).not.toHaveProperty('errors');
+    });
+
+    // Protects what the rate limiter relies on: it sets `Retry-After` and then calls the error
+    // handler. If the handler ever reset the response's headers (say, to "start clean"), every
+    // 429 would arrive without it, and clients could only guess when to retry, which usually
+    // means at once, hitting the limit again.
+    it('keeps headers set before the error, such as Retry-After', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/rate-limited');
+
+      expect(response.status).toBe(429);
+      expect(response.headers['retry-after']).toBe('42');
+      expect(response.body.code).toBe(ErrorCode.RATE_LIMITED);
     });
   });
 
