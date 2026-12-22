@@ -140,6 +140,13 @@ export function createShutdown(options: ShutdownOptions) {
 
 /** Takes no new connections, and resolves when the last request has been answered. */
 function closeServer(server: Server): Promise<void> {
+  // A stop can come before `listen`, for example Ctrl+C while the gateway waits for Redis at
+  // startup. That server has no connections and nothing to close, but `server.close()` would
+  // fail with `ERR_SERVER_NOT_RUNNING`, and a normal stop would exit with 1, like a crash.
+  if (!server.listening) {
+    return Promise.resolve();
+  }
+
   return new Promise((resolve, reject) => {
     // `close()` waits until every connection is gone, and closes those that are idle right now.
     // It misses one kind: a connection still busy at this moment goes back to idle when its
