@@ -22,7 +22,8 @@ export interface Resource {
   name: string;
   /**
    * Closes it. `Promise<unknown>` means "we wait for it, but do not care what it returns", so
-   * `() => redis.quit()` fits, although it returns the text "OK".
+   * any closer fits, for example `() => redis.close()` (node-redis; it lets commands already
+   * sent finish) or `() => prisma.$disconnect()`.
    */
   closeFn: () => Promise<unknown>;
 }
