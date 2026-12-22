@@ -47,11 +47,15 @@ Done right after the logger, so errors in the rest of startup are caught too.
 | 3.3 | Both write one `fatal` JSON line (`crashed, exiting`)                      | Node's own output is plain text, so the log system could not search it or alert on it            |
 | 3.4 | Then exit 1 at once, without a graceful shutdown                           | After an unexpected error the process may be broken; Docker or Kubernetes start a fresh one. Once a handler is registered, Node no longer exits by itself |
 
-## 4. Create the HTTP server (`node:http`)
+## 4. Create the Redis client and the HTTP server (`libs/redis`, `node:http`)
 
 | #   | What                                                         | Why                                                                                     |
 | --- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| 4.1 | A plain Node server, created first; `listen` comes last (10) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
+| 4.1 | One Redis client (`createRedisClient`, named `gateway`), not connected yet; it connects in 10.1 | The shutdown (6) must know it first. One client for all requests: Redis runs commands one after another, so no pool |
+| 4.2 | Commands fail at once while Redis is unreachable (`ClientOfflineError`), never wait | Otherwise every request that uses Redis would hang for the whole outage (ADR 0017)     |
+| 4.3 | Connection errors are logged, never thrown: the first of an outage at `error`, the retries at `debug`; `Connected to Redis` at `info` when it is back | An unhandled `'error'` event would crash the service; one line per retry (every 2 s) would flood the logs and Sentry |
+| 4.4 | Reconnects by itself, forever, waiting up to 2 s plus some random jitter between attempts | A Redis restart needs no gateway restart; the jitter keeps replicas from all reconnecting at the same moment |
+| 4.5 | A plain Node server, created after the client; `listen` comes last (10) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
 
 ## 5. Set the server timeouts (`libs/http`, `server/server-timeouts.ts`)
 
@@ -81,9 +85,9 @@ balancer stops sending new requests.
 | 6.2.2 | Logs `shutting down` with the signal                                                                 |                                                                                                      |
 | 6.2.3 | Starts a 10s deadline; when it runs out, it logs the error and exits 1                                | Stays below Docker's 15s grace period, so a stuck shutdown is logged before Docker kills the process |
 | 6.2.4 | Waits for the drain delay (0 by default)                                                             | Behind a load balancer, it keeps serving until the balancer has noticed the 503. Our nginx checks no readiness, so 0 |
-| 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish      | A user who saves something during a deploy gets an answer, not an error                              |
+| 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 10.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
 | 6.2.6 | Closes idle connections every 100ms while the server is closing                                     | A connection that becomes idle after `close()` would otherwise stay open for 65s (5.1) and hit the deadline |
-| 6.2.7 | Then closes the `resources` one by one, in order (none yet)                                          | They are still needed by the requests that are finishing                                              |
+| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`                              | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them |
 | 6.2.8 | One failure is logged, and the remaining resources are still closed                                  | One broken resource does not leave the others open                                                    |
 | 6.2.9 | Exits 0, or 1 if anything failed to close; only one exit happens                                    | The deadline and the normal path cannot both exit                                                     |
 
@@ -215,6 +219,11 @@ A restart cannot fix Redis, so they would come back still failing and be restart
 and the site would be down for longer than Redis was. Liveness must only fail for problems a
 restart fixes, such as a stuck process.
 
+Why readiness does not check Redis either: readiness is for problems of one replica, so traffic can
+go to the others. Every replica shares the same Redis, so a Redis outage would make all of them
+"not ready" at once, and the whole site would go down, even pages that do not need Redis. The
+gateway stays ready instead, and only the features that use Redis fail (ADR 0017, ADR 0006).
+
 Why the probes live at `/health/*`, outside `/api`: the edge proxy forwards only `/api/*` to the
 gateway. The probes are therefore reachable only from inside (Docker and Kubernetes call the
 container directly), and nobody on the internet can call them or learn from them. Anyone who wants
@@ -250,13 +259,15 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | 9.2 | `SIGINT` calls `stop` (6.2)  | Ctrl+C in a terminal                                                                 |
 | 9.3 | Registered before `listen` | A stop during startup is handled too                                                |
 
-## 10. Listen
+## 10. Wait briefly for Redis, then listen
 
 | #    | What                                                                | Why                                                                     |
 | ---- | ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 10.1 | `server.listen(PORT)` and log `gateway listening` with `port` and `env` | A fixed message with data in fields can be searched                     |
-| 10.2 | `server.listen`, not `app.listen`                                   | `app.listen` creates a second server, without the timeouts (5) and unknown to the shutdown (6) |
-| 10.3 | If listening fails (port taken), the error reaches the crash handlers (3) | A `fatal` line and exit 1                                               |
+| 10.1 | `connectWithin(redis, 3s)`: waits until Redis is connected or 3s have passed | The first requests find Redis ready. After the signal handlers (9), so a stop during the wait is a normal stop |
+| 10.2 | Not connected in time: logs `Redis not reachable, starting without it` (`warn`) and goes on; the client keeps connecting in the background | Exiting instead would put the gateway in a restart loop while Redis is down, and nothing would be served |
+| 10.3 | `server.listen(PORT)` and log `gateway listening` with `port` and `env` | A fixed message with data in fields can be searched                     |
+| 10.4 | `server.listen`, not `app.listen`                                   | `app.listen` creates a second server, without the timeouts (5) and unknown to the shutdown (6) |
+| 10.5 | If listening fails (port taken), the error reaches the crash handlers (3) | A `fatal` line and exit 1                                               |
 
 ## Around the process (`compose.yaml`, prod-like mode)
 
@@ -264,4 +275,5 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | No `ports:`; reachable only through the nginx proxy                             | Nothing can get around the edge (TLS, forwarded headers, body limit)         |
 | The healthcheck calls `/health/ready` with Node's `fetch`                       | The distroless image has no shell, curl or wget                              |
+| `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (10.2) |
 | `stop_grace_period: 15s`                                                        | Longer than the 10s shutdown deadline (6.2.3)                                |
