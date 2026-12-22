@@ -8,9 +8,10 @@ import { createRedisClient, type RedisClient } from './redis-client.ts';
 const PASSWORD = 'secret';
 const REDIS_URL = `redis://:${PASSWORD}@127.0.0.1:1`;
 
-// Every test builds the same client, so each one only shows what it is about.
-function setup() {
-  const log = captureLogger();
+// Every test builds the same client, so each one only shows what it is about. `level` is `debug`
+// only for the test that needs to see the lines hidden at the normal `info` level.
+function setup(level: 'info' | 'debug' = 'info') {
+  const log = captureLogger({ level });
   const client = createRedisClient({
     url: REDIS_URL,
     name: 'test-service',
@@ -43,6 +44,42 @@ describe('createRedisClient', () => {
       msg: 'Redis connection error',
       err: { message: 'connect ECONNREFUSED' },
     });
+  });
+
+  // Log flooding. During an outage the client fails again every 2 s; at the normal level, only
+  // the first failure may reach the logs (and Sentry), not one error line per attempt.
+  it('logs only the first error of an outage', () => {
+    const { client, log } = setup();
+
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    client.emit('error', new Error('connect ECONNREFUSED'));
+
+    expect(log.onlyLine()).toMatchObject({ level: 50 });
+  });
+
+  // The repeats are hidden, not lost: with `LOG_LEVEL=debug` they are there, numbered, for when
+  // an outage has to be looked into. Level 20 is pino's `debug`.
+  it('logs the repeated errors at debug level', () => {
+    const { client, log } = setup('debug');
+
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    client.emit('error', new Error('connect ECONNREFUSED'));
+
+    expect(log.parsedLines().map((line) => line.level)).toEqual([50, 20]);
+    expect(log.parsedLines()[1]).toMatchObject({ attempt: 2 });
+  });
+
+  // `ready` resets the count. Without the reset, every outage after the first would be silent at
+  // the `info` level, and nobody would learn Redis had gone down again.
+  it('logs the first error of the next outage again', () => {
+    const { client, log } = setup();
+
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    client.emit('ready');
+    client.emit('error', new Error('connect ECONNREFUSED'));
+
+    expect(log.parsedLines().map((line) => line.level)).toEqual([50, 30, 50]);
   });
 
   // The line that shows in the logs when an outage ended.

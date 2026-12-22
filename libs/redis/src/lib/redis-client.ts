@@ -18,6 +18,11 @@ export interface RedisClientOptions {
  * starts anyway, so a Redis outage takes away rate limits and sessions, not the whole site.
  */
 export function createRedisClient({ url, name, logger }: RedisClientOptions) {
+  // Failed connection attempts since the last successful connect: how far into an outage we are.
+  // A local variable, so each client keeps its own count (a closure), never one shared at module
+  // level.
+  let errorsSinceReady = 0;
+
   const client = createClient({
     url,
     // Sent with `CLIENT SETNAME`, so `CLIENT LIST` on the server shows which service each
@@ -38,10 +43,30 @@ export function createRedisClient({ url, name, logger }: RedisClientOptions) {
   //
   // `err` holds the reason (`ECONNREFUSED`, `WRONGPASS`), never the URL, so the password stays
   // out of the logs.
-  client.on('error', (err) => logger.error({ err }, 'Redis connection error'));
+  //
+  // One `error` per outage, the rest at `debug`. The client retries every 2 s for as long as
+  // Redis is down, so logging each attempt as an error would write about 30 lines a minute,
+  // send each one to Sentry and its alerts (alert fatigue: the one alert that matters drowns in
+  // the noise), and bury every other line. The first error says "Redis is gone" and why;
+  // 'Connected to Redis' says it is back. The attempts in between are still there with
+  // `LOG_LEVEL=debug`, with their number in `attempt`.
+  client.on('error', (err) => {
+    errorsSinceReady += 1;
+    if (errorsSinceReady === 1) {
+      logger.error({ err }, 'Redis connection error');
+    } else {
+      logger.debug(
+        { err, attempt: errorsSinceReady },
+        'Redis connection error',
+      );
+    }
+  });
   // Logged on the first connect and after every reconnect, so the logs show when an outage
-  // ended.
-  client.on('ready', () => logger.info('Connected to Redis'));
+  // ended. It also resets the count, so the next outage logs its first error again.
+  client.on('ready', () => {
+    errorsSinceReady = 0;
+    logger.info('Connected to Redis');
+  });
 
   return client;
 }
