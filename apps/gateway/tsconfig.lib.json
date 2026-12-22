@@ -11,10 +11,13 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../libs/observability/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/http/tsconfig.lib.json"
     },
     {
-      "path": "../../libs/observability/tsconfig.lib.json"
+      "path": "../../libs/redis/tsconfig.lib.json"
     },
     {
       "path": "../../libs/config/tsconfig.lib.json"

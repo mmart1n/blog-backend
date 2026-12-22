@@ -1,8 +1,14 @@
 import { createServer } from 'node:http';
 import { createShutdown, setServerTimeouts } from '@blog/http';
+import { connectWithin, createRedisClient } from '@blog/redis';
 import { createLogger, registerCrashHandlers } from '@blog/observability';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
+
+// How long the start waits for Redis before it listens without it. Long enough for a Redis that
+// starts at the same time (a few hundred ms locally), short enough that a Redis that is really
+// down does not hold the gateway back: it keeps reconnecting in the background either way.
+const REDIS_STARTUP_WAIT_MS = 3_000;
 
 const config = loadConfig();
 
@@ -23,6 +29,16 @@ registerCrashHandlers({
   exitFn: process.exit,
 });
 
+// One Redis client for the whole service, shared by every request (Redis answers commands one
+// after another, so one connection is enough; no pool needed). It is created here but not
+// connected yet: the shutdown below must know about it first, and the connect waits until the
+// signal handlers exist. `name` shows up in Redis's `CLIENT LIST`, so you can tell who is connected.
+const redis = createRedisClient({
+  url: config.REDIS_URL,
+  name: 'gateway',
+  logger,
+});
+
 // The server comes first and starts listening last. The shutdown needs the server, and the app
 // needs the shutdown's readiness check, so this order gives each of them what it needs. And when
 // the first request arrives, everything it uses already exists.
@@ -32,8 +48,10 @@ setServerTimeouts(server);
 const { checkReady, stop } = createShutdown({
   server,
   logger,
-  // What to close after the last request. Nothing yet; the Redis client is the first one to come.
-  resources: [],
+  // What to close after the last request, in this order. Redis comes after the server, because a
+  // request that is still finishing may still need it. `close()`, not `destroy()`: it lets the
+  // commands already sent get their answers before the connection goes.
+  resources: [{ name: 'redis', closeFn: () => redis.close() }],
   exitFn: process.exit,
 });
 
@@ -58,6 +76,21 @@ server.on('request', app);
 process.on('SIGTERM', () => void stop('SIGTERM'));
 // SIGINT is Ctrl+C in a local terminal.
 process.on('SIGINT', () => void stop('SIGINT'));
+
+// Wait briefly for Redis, so the first requests find it ready. If it is not there in time, start
+// anyway instead of crashing: a gateway that exits whenever Redis is late would restart in a loop
+// in Docker or Kubernetes, and nothing would be served at all. The client keeps reconnecting in
+// the background and logs 'Connected to Redis' when it gets there; until then, commands fail at
+// once (fail fast) instead of hanging.
+// After the signal handlers, so Ctrl+C or SIGTERM during the wait is a normal stop with exit 0.
+// The top-level `await` works because main.ts is an ES module.
+const redisConnected = await connectWithin(redis, REDIS_STARTUP_WAIT_MS);
+if (!redisConnected) {
+  logger.warn(
+    { waitedMs: REDIS_STARTUP_WAIT_MS },
+    'Redis not reachable, starting without it',
+  );
+}
 
 // `server.listen`, not `app.listen`: Express's version creates a second server, without our
 // timeouts and unknown to the shutdown, and that one would answer the requests.

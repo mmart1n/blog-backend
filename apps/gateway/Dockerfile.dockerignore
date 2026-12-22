@@ -31,6 +31,11 @@
 !libs/observability/tsconfig.lib.json
 !libs/observability/src/
 
+!libs/redis/package.json
+!libs/redis/tsconfig.json
+!libs/redis/tsconfig.lib.json
+!libs/redis/src/
+
 !apps/gateway/package.json
 !apps/gateway/tsconfig.json
 !apps/gateway/tsconfig.lib.json
