@@ -4,8 +4,8 @@ What the gateway does from start to exit, in the order it happens. It describes 
 only, not how it got there. Where a step's code lives is in brackets; the reasons are kept short,
 and the comments in that code explain the rest.
 
-Entry point: [`apps/gateway/src/main.ts`](../../apps/gateway/src/main.ts). Steps 1 to 10 run once,
-at startup. Step 7 also describes what each request goes through, in order. Step 6.2 runs when the
+Entry point: [`apps/gateway/src/main.ts`](../../apps/gateway/src/main.ts). Steps 1 to 11 run once,
+at startup. Step 9 also describes what each request goes through, in order. Step 6.2 runs when the
 gateway is told to stop.
 
 ## 1. Read the config (`libs/config`, `apps/gateway/src/config.ts`)
@@ -30,7 +30,7 @@ Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOW
 | 2.1 | pino, level from `LOG_LEVEL`                                                             | More detail while debugging without a code change                                           |
 | 2.2 | Every line has `service` and `hostname`, but not `pid`                                   | `pid` is always 1 in a container; `hostname` tells two replicas apart                       |
 | 2.3 | ISO timestamps                                                                           | Readable                                                                                    |
-| 2.4 | `correlationId` added to every line (read from AsyncLocalStorage, set in 7.4)            | All the lines of one request can be found with one search, even from deep inside a service |
+| 2.4 | `correlationId` added to every line (read from AsyncLocalStorage, set in 9.4)            | All the lines of one request can be found with one search, even from deep inside a service |
 | 2.5 | Secret redaction, layer 1: a scrubber hides secret field names (`password`, `token`, ...) at any depth and in any case | `redact` matches exact paths only, so it would miss nested fields                          |
 | 2.6 | Secret redaction, layer 2: pino `redact` paths for the cookie, authorization and CSRF headers, and for child logger fields | The scrubber cannot see these                                                               |
 | 2.7 | Where lines go: a test's own stream; `pino-pretty` when `NODE_ENV=development`; JSON on stdout in production | Readable locally; the log system needs JSON; containers log to stdout, never to files      |
@@ -51,11 +51,11 @@ Done right after the logger, so errors in the rest of startup are caught too.
 
 | #   | What                                                         | Why                                                                                     |
 | --- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| 4.1 | One Redis client (`createRedisClient`, named `gateway`), not connected yet; it connects in 10.1 | The shutdown (6) must know it first. One client for all requests: Redis runs commands one after another, so no pool |
+| 4.1 | One Redis client (`createRedisClient`, named `gateway`), not connected yet; it connects in 8.1 | The shutdown (6) must know it first. One client for all requests: Redis runs commands one after another, so no pool |
 | 4.2 | Commands fail at once while Redis is unreachable (`ClientOfflineError`), never wait | Otherwise every request that uses Redis would hang for the whole outage (ADR 0017)     |
 | 4.3 | Connection errors are logged, never thrown: the first of an outage at `error`, the retries at `debug`; `Connected to Redis` at `info` when it is back | An unhandled `'error'` event would crash the service; one line per retry (every 2 s) would flood the logs and Sentry |
 | 4.4 | Reconnects by itself, forever, waiting up to 2 s plus some random jitter between attempts | A Redis restart needs no gateway restart; the jitter keeps replicas from all reconnecting at the same moment |
-| 4.5 | A plain Node server, created after the client; `listen` comes last (10) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
+| 4.5 | A plain Node server, created after the client; `listen` comes last (11) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
 
 ## 5. Set the server timeouts (`libs/http`, `server/server-timeouts.ts`)
 
@@ -70,7 +70,7 @@ These are constants, not env vars: the same in every environment.
 ## 6. Prepare the shutdown (`libs/http`, `server/graceful-shutdown.ts`)
 
 `createShutdown({ server, logger, resources, exitFn })` returns two functions. Nothing stops until
-`stop` is called (step 9).
+`stop` is called (step 7).
 
 ### 6.1 `checkReady`
 
@@ -85,43 +85,60 @@ balancer stops sending new requests.
 | 6.2.2 | Logs `shutting down` with the signal                                                                 |                                                                                                      |
 | 6.2.3 | Starts a 10s deadline; when it runs out, it logs the error and exits 1                                | Stays below Docker's 15s grace period, so a stuck shutdown is logged before Docker kills the process |
 | 6.2.4 | Waits for the drain delay (0 by default)                                                             | Behind a load balancer, it keeps serving until the balancer has noticed the 503. Our nginx checks no readiness, so 0 |
-| 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 10.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
+| 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 8.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
 | 6.2.6 | Closes idle connections every 100ms while the server is closing                                     | A connection that becomes idle after `close()` would otherwise stay open for 65s (5.1) and hit the deadline |
 | 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`                              | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them |
 | 6.2.8 | One failure is logged, and the remaining resources are still closed                                  | One broken resource does not leave the others open                                                    |
 | 6.2.9 | Exits 0, or 1 if anything failed to close; only one exit happens                                    | The deadline and the normal path cannot both exit                                                     |
 
-## 7. Create the Express app (`apps/gateway/src/app.ts`)
+## 7. Handle stop signals
+
+| #   | What                     | Why                                                                                  |
+| --- | ------------------------ | ------------------------------------------------------------------------------------ |
+| 7.1 | `SIGTERM` calls `stop` (6.2) | What Docker and Kubernetes send. Without a handler, the process in a container ignores it, and Docker kills it after the grace period |
+| 7.2 | `SIGINT` calls `stop` (6.2)  | Ctrl+C in a terminal                                                                 |
+| 7.3 | Registered before the wait for Redis (8) and before `listen` (11) | A stop during startup is handled too, including during the up to 3s wait |
+
+## 8. Wait briefly for Redis
+
+| #   | What                                                                | Why                                                                     |
+| --- | ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 8.1 | `connectWithin(redis, 3s)`: waits until Redis is connected or 3s have passed | The first requests find Redis ready. After the signal handlers (7), so a stop during the wait is a normal stop |
+| 8.2 | Not connected in time: logs `Redis not reachable, starting without it` (`warn`) and goes on; the client keeps connecting in the background | Exiting instead would put the gateway in a restart loop while Redis is down, and nothing would be served |
+| 8.3 | The app (9) is created only after this wait                          | Creating a rate limiter makes its store load its Lua script into Redis at once (9.8.4). Before `connect()`, the Redis client refuses every command, so each limiter would log an `error` on every start, even with Redis up |
+
+## 9. Create the Express app (`apps/gateway/src/app.ts`)
 
 Middleware runs in the order it is registered. This is also the path every request takes.
 
 | #    | What                                                                                                                  | Why                                                                                                     |
 | ---- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| 7.1  | `express()`                                                                                                           |                                                                                                         |
-| 7.2  | `trust proxy` = `TRUST_PROXY_HOPS` (1 behind nginx, 0 by default), never `true`                                       | `req.ip` is then the real client. With `true`, a client could choose its own IP in `X-Forwarded-For` and dodge rate limits |
-| 7.3  | `helmet` with its defaults, but HSTS turned off (each header in [7.3 in detail](#73-in-detail-helmet-headers))       | The browser remembers HSTS per host name, whatever the port, so one visit to `https://localhost` would break plain-HTTP `localhost` projects for a year. In production the edge proxy sets HSTS |
-| 7.4  | Correlation middleware: a new UUIDv7 for every request, sent back as `X-Request-Id`; the rest of the request runs in its AsyncLocalStorage context | One id per request on every log line (2.4). A client's own `X-Request-Id` is ignored: it could carry line breaks into the logs (log injection) |
-| 7.5  | Request logger (pino-http, using the logger from 2): one line per request when the response is sent, `req.id` = correlation id | A record of every request without any route logging it                                                  |
-| 7.5.1 | Level from the result: `error` for 5xx or a failure, `warn` for 4xx, `info` otherwise                               | Problems stand out; alerts can trigger on `error`                                                       |
-| 7.5.2 | Skips `/health/*` (probes); `/api/v1/health` is still logged                                                        | Probes run every few seconds and would bury the real requests                                           |
-| 7.5.3 | Serializers log only method, URL, user agent and status, never headers                                              | An allowlist: a new secret header is never logged by accident                                           |
-| 7.6  | CORS: `origin` = `CORS_ALLOWED_ORIGINS` (empty by default), `credentials: true`, `allowedHeaders` `Content-Type`, `Accept-Language`, `X-CSRF-Token`; `exposedHeaders` `X-Request-Id`, `Retry-After`, `RateLimit`, `RateLimit-Policy` (each header in [7.6 in detail](#76-in-detail-cors-headers)) | Decides which other sites may **read** responses; it blocks nothing. Our own FE is same-origin and needs no CORS. Before 7.7 and 7.8, so an allowed site can read the 403 and the 429 too. Answers preflight `OPTIONS` itself, so 7.8 never counts them |
-| 7.7  | Origin check (CSRF): every method except the safe ones (GET, HEAD, OPTIONS; why in [7.7 in detail](#77-in-detail-safe-methods)) needs an `Origin` exactly equal to `PUBLIC_ORIGIN` or a CORS origin, otherwise `403 ORIGIN_NOT_ALLOWED`; a missing `Origin` is refused | Stops another site from making the user's browser send writes with our cookies, login CSRF included. Exact match: a "starts with" check would let in `https://localhost.evil.com` |
-| 7.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute per IP address (`req.ip` from 7.2), counted in Redis under `rl:default:<ip>` | Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
-| 7.8.1 | Every `/api` response carries `RateLimit` and `RateLimit-Policy`; over the limit: `429 RATE_LIMITED` problem+json with `Retry-After` | The FE knows how much is left and when to retry |
-| 7.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage (ADR 0006). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
-| 7.8.3 | After 7.7, before 7.9                                                                                                 | A forged write is refused without a trip to Redis; a request over the limit is refused before its body is read |
-| 7.9  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 7.7, so a forged request is refused before its body is read |
-| 7.10 | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [7.10 in detail](#710-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
-| 7.11 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
-| 7.12 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
-| 7.12.1 | Our `AppError`s are sent as they are; bad JSON becomes 400 `MALFORMED_JSON`, a too-large body 413; anything else is a 500 without details | An unknown error's message can leak SQL, paths or host names                                            |
-| 7.12.2 | `type` links to the code in `docs/errors.md`; `instance` is `urn:uuid:<correlationId>`                              | A user who reports an error gives us the id to search the logs for                                      |
-| 7.12.3 | `title` in the client's language, chosen by `negotiateLocale` (`libs/http`, [7.12.3 in detail](#7123-in-detail-negotiatelocale)), plus `Vary: Accept-Language` and `Content-Language` | `Vary`: a cache never serves the Bulgarian error to an English user. `Content-Language`: says which language was actually sent, which may be the fallback |
-| 7.12.4 | For a 5xx, the original error goes to the request logger (`res.err`) instead of a log line of its own              | "Log once": one line per request, with the real stack                                                   |
-| 7.12.5 | If the response has already started, the error is passed on to Express, which closes the connection. Headers set before the error (such as `Retry-After` from 7.8.1) are kept | A status and body can no longer be sent                                                                 |
+| 9.1  | `express()`                                                                                                           |                                                                                                         |
+| 9.2  | `trust proxy` = `TRUST_PROXY_HOPS` (1 behind nginx, 0 by default), never `true`                                       | `req.ip` is then the real client. With `true`, a client could choose its own IP in `X-Forwarded-For` and dodge rate limits |
+| 9.3  | `helmet` with its defaults, but HSTS turned off (each header in [9.3 in detail](#93-in-detail-helmet-headers))       | The browser remembers HSTS per host name, whatever the port, so one visit to `https://localhost` would break plain-HTTP `localhost` projects for a year. In production the edge proxy sets HSTS |
+| 9.4  | Correlation middleware: a new UUIDv7 for every request, sent back as `X-Request-Id`; the rest of the request runs in its AsyncLocalStorage context | One id per request on every log line (2.4). A client's own `X-Request-Id` is ignored: it could carry line breaks into the logs (log injection) |
+| 9.5  | Request logger (pino-http, using the logger from 2): one line per request when the response is sent, `req.id` = correlation id | A record of every request without any route logging it                                                  |
+| 9.5.1 | Level from the result: `error` for 5xx or a failure, `warn` for 4xx, `info` otherwise                               | Problems stand out; alerts can trigger on `error`                                                       |
+| 9.5.2 | Skips `/health/*` (probes); `/api/v1/health` is still logged                                                        | Probes run every few seconds and would bury the real requests                                           |
+| 9.5.3 | Serializers log only method, URL, user agent and status, never headers                                              | An allowlist: a new secret header is never logged by accident                                           |
+| 9.6  | CORS: `origin` = `CORS_ALLOWED_ORIGINS` (empty by default), `credentials: true`, `allowedHeaders` `Content-Type`, `Accept-Language`, `X-CSRF-Token`; `exposedHeaders` `X-Request-Id`, `Retry-After`, `RateLimit`, `RateLimit-Policy` (each header in [9.6 in detail](#96-in-detail-cors-headers)) | Decides which other sites may **read** responses; it blocks nothing. Our own FE is same-origin and needs no CORS. Before 9.7 and 9.8, so an allowed site can read the 403 and the 429 too. Answers preflight `OPTIONS` itself, so 9.8 never counts them |
+| 9.7  | Origin check (CSRF): every method except the safe ones (GET, HEAD, OPTIONS; why in [9.7 in detail](#97-in-detail-safe-methods)) needs an `Origin` exactly equal to `PUBLIC_ORIGIN` or a CORS origin, otherwise `403 ORIGIN_NOT_ALLOWED`; a missing `Origin` is refused | Stops another site from making the user's browser send writes with our cookies, login CSRF included. Exact match: a "starts with" check would let in `https://localhost.evil.com` |
+| 9.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute per IP address (`req.ip` from 9.2), counted in Redis under `rl:default:<ip>` | Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
+| 9.8.1 | Every `/api` response carries `RateLimit` and `RateLimit-Policy`; over the limit: `429 RATE_LIMITED` problem+json with `Retry-After` | The FE knows how much is left and when to retry |
+| 9.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage (ADR 0006). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
+| 9.8.3 | After 9.7, before 9.9                                                                                                 | A forged write is refused without a trip to Redis; a request over the limit is refused before its body is read |
+| 9.8.4 | Once, when the limiter is created: its store loads its Lua script into Redis (`SCRIPT LOAD`). If Redis is down then, one `error` line per limiter, and the store loads the script on the first request once Redis is back (it also does after a Redis restart, `NOSCRIPT`) | Calling the script by its hash (`EVALSHA`) saves sending it with every request. The reload means no gateway restart is ever needed for it |
+| 9.9  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 9.7, so a forged request is refused before its body is read |
+| 9.10 | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [9.10 in detail](#910-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
+| 9.11 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
+| 9.12 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
+| 9.12.1 | Our `AppError`s are sent as they are; bad JSON becomes 400 `MALFORMED_JSON`, a too-large body 413; anything else is a 500 without details | An unknown error's message can leak SQL, paths or host names                                            |
+| 9.12.2 | `type` links to the code in `docs/errors.md`; `instance` is `urn:uuid:<correlationId>`                              | A user who reports an error gives us the id to search the logs for                                      |
+| 9.12.3 | `title` in the client's language, chosen by `negotiateLocale` (`libs/http`, [9.12.3 in detail](#9123-in-detail-negotiatelocale)), plus `Vary: Accept-Language` and `Content-Language` | `Vary`: a cache never serves the Bulgarian error to an English user. `Content-Language`: says which language was actually sent, which may be the fallback |
+| 9.12.4 | For a 5xx, the original error goes to the request logger (`res.err`) instead of a log line of its own              | "Log once": one line per request, with the real stack                                                   |
+| 9.12.5 | If the response has already started, the error is passed on to Express, which closes the connection. Headers set before the error (such as `Retry-After` from 9.8.1) are kept | A status and body can no longer be sent                                                                 |
 
-### 7.3 in detail: helmet headers
+### 9.3 in detail: helmet headers
 
 These are the headers helmet 9.0.0 sends on every response, errors included. The defaults can change
 when helmet is upgraded, so check a real response after an upgrade (`curl -skI https://localhost/api/v1/health`).
@@ -143,7 +160,7 @@ of our responses. They cost nothing and close that door. More on each header:
 | `X-Permitted-Cross-Domain-Policies` | `none`                                            | Old Flash and Acrobat: no cross-domain access to our data                                                 |
 | `X-XSS-Protection`                  | `0`                                               | Turns **off** an old browser XSS filter. The filter had holes of its own that attackers could use; CSP replaces it |
 | `X-Powered-By`                      | removed                                           | `Express` would tell attackers what we run and which known bugs to try                                    |
-| `Strict-Transport-Security`         | not sent (turned off)                             | See 7.3 above; the edge sets it in production                                                              |
+| `Strict-Transport-Security`         | not sent (turned off)                             | See 9.3 above; the edge sets it in production                                                              |
 
 The `Content-Security-Policy` value, one directive at a time:
 
@@ -161,7 +178,7 @@ The `Content-Security-Policy` value, one directive at a time:
 | `frame-ancestors 'self'`                     | The modern version of `X-Frame-Options: SAMEORIGIN`                                                       |
 | `upgrade-insecure-requests`                  | The browser loads `http://` resources of the page over `https://` instead                                 |
 
-### 7.6 in detail: CORS headers
+### 9.6 in detail: CORS headers
 
 What the `cors` middleware (2.8.6) sends with our options. "Listed site" means an origin in
 `CORS_ALLOWED_ORIGINS`. More on each header: [`docs/http-headers.md`](../http-headers.md#who-is-asking-origin-and-cors).
@@ -181,7 +198,7 @@ could do more than a plain form can (a JSON body, a custom header such as `X-CSR
 follows only if the answer allows it. No `Access-Control-Max-Age` is sent, so the browser uses its
 own short default and asks again soon after.
 
-### 7.7 in detail: safe methods
+### 9.7 in detail: safe methods
 
 HTTP calls a method **safe** when it only reads and never changes anything on the server (RFC 9110).
 The Origin check lets these through without looking at `Origin`:
@@ -190,13 +207,13 @@ The Origin check lets these through without looking at `Origin`:
 | --------- | ----------------------------------------------------------------------------- |
 | `GET`     | Read a resource                                                               |
 | `HEAD`    | `GET` without the body (only the headers); Express answers it with the GET routes |
-| `OPTIONS` | Ask what is allowed; the CORS preflight (7.6)                                 |
+| `OPTIONS` | Ask what is allowed; the CORS preflight (9.6)                                 |
 
 Why they are not checked:
 
 - **CSRF is about doing something.** A forged request is dangerous because it changes data as the
   user (posts a comment, deletes the account). A read changes nothing, and the attacker's page cannot
-  see the answer anyway, because CORS (7.6) hides it.
+  see the answer anyway, because CORS (9.6) hides it.
 - **Checking them would break normal use.** Browsers do not always send `Origin` on a `GET` (typing
   the URL, following a link, often a same-origin `fetch`). Requiring it would refuse our own FE.
 - **The preflight must get through.** It comes before the real request, and refusing it would block
@@ -206,7 +223,7 @@ The list names the safe methods, not the unsafe ones. So an unexpected method (`
 counts as a write and is checked: fail closed. The price is a rule for every route we write: a
 `GET` must never change data, otherwise it would bypass this check.
 
-### 7.10 in detail: health routes
+### 9.10 in detail: health routes
 
 Docker and Kubernetes keep asking each container two questions, called **probes**, and act on the
 answer:
@@ -233,7 +250,7 @@ gateway. The probes are therefore reachable only from inside (Docker and Kuberne
 container directly), and nobody on the internet can call them or learn from them. Anyone who wants
 the public status uses `/api/v1/health`.
 
-### 7.12.3 in detail: `negotiateLocale`
+### 9.12.3 in detail: `negotiateLocale`
 
 Picks the language of the error `title` from the request's `Accept-Language` header. The FE sets
 this header to the language its UI shows, so an English page gets English errors even in a browser
@@ -251,27 +268,17 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | missing                    | `en`   | Treated like `*`                                                                 |
 | `fr`                       | `en`   | Nothing supported matches, so it falls back to the default, `en`                 |
 
-## 8. Hand requests to the app
+## 10. Hand requests to the app
 
 `server.on('request', app)`: an Express app is just a function `(req, res)`.
 
-## 9. Handle stop signals
-
-| #   | What                     | Why                                                                                  |
-| --- | ------------------------ | ------------------------------------------------------------------------------------ |
-| 9.1 | `SIGTERM` calls `stop` (6.2) | What Docker and Kubernetes send. Without a handler, the process in a container ignores it, and Docker kills it after the grace period |
-| 9.2 | `SIGINT` calls `stop` (6.2)  | Ctrl+C in a terminal                                                                 |
-| 9.3 | Registered before `listen` | A stop during startup is handled too                                                |
-
-## 10. Wait briefly for Redis, then listen
+## 11. Listen
 
 | #    | What                                                                | Why                                                                     |
 | ---- | ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 10.1 | `connectWithin(redis, 3s)`: waits until Redis is connected or 3s have passed | The first requests find Redis ready. After the signal handlers (9), so a stop during the wait is a normal stop |
-| 10.2 | Not connected in time: logs `Redis not reachable, starting without it` (`warn`) and goes on; the client keeps connecting in the background | Exiting instead would put the gateway in a restart loop while Redis is down, and nothing would be served |
-| 10.3 | `server.listen(PORT)` and log `gateway listening` with `port` and `env` | A fixed message with data in fields can be searched                     |
-| 10.4 | `server.listen`, not `app.listen`                                   | `app.listen` creates a second server, without the timeouts (5) and unknown to the shutdown (6) |
-| 10.5 | If listening fails (port taken), the error reaches the crash handlers (3) | A `fatal` line and exit 1                                               |
+| 11.1 | `server.listen(PORT)` and log `gateway listening` with `port` and `env` | A fixed message with data in fields can be searched                     |
+| 11.2 | `server.listen`, not `app.listen`                                   | `app.listen` creates a second server, without the timeouts (5) and unknown to the shutdown (6) |
+| 11.3 | If listening fails (port taken), the error reaches the crash handlers (3) | A `fatal` line and exit 1                                               |
 
 ## Around the process (`compose.yaml`, prod-like mode)
 
@@ -279,5 +286,5 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | No `ports:`; reachable only through the nginx proxy                             | Nothing can get around the edge (TLS, forwarded headers, body limit)         |
 | The healthcheck calls `/health/ready` with Node's `fetch`                       | The distroless image has no shell, curl or wget                              |
-| `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (10.2) |
+| `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (8.2) |
 | `stop_grace_period: 15s`                                                        | Longer than the 10s shutdown deadline (6.2.3)                                |

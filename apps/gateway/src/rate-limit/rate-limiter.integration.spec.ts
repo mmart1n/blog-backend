@@ -101,6 +101,47 @@ describe('rate limiting against a real Redis', () => {
     expect(res.status).toBe(429);
   });
 
+  // Why `main.ts` creates the app only after the Redis client has connected. Creating a limiter
+  // makes its store load its Lua script at once. A Redis client that was never connected refuses
+  // that ("The client is closed"), and the library logs it as an `error`: before the fix, this
+  // happened on every start, even with Redis up. If a new version of the library loads the
+  // script lazily instead, this test fails, and the order in `main.ts` no longer matters.
+  it('logs an error when the app is created before the Redis client connects', async () => {
+    const log = captureLogger();
+    const unconnected = createRedisClient({
+      url: container.getConnectionUrl(),
+      name: 'gateway-integration-test',
+      logger: captureLogger().logger,
+    });
+
+    buildGateway(unconnected, { logger: log.logger });
+    // The store's `init` runs without being awaited, and its failure is logged a few microtasks
+    // later. `setImmediate` runs after all of them.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(log.parsedLines()).toContainEqual(
+      expect.objectContaining({
+        level: 50,
+        msg: 'express-rate-limit: async error during store initialization.',
+      }),
+    );
+  });
+
+  // The order `main.ts` uses: connected first, then the app. The script loads at startup, and
+  // nothing is logged at `error` or above (pino's level 50), so a deploy raises no false alert.
+  // The request makes sure the script load has finished before the lines are checked.
+  it('logs no error when the app is created after the Redis client connects', async () => {
+    const log = captureLogger();
+    const app = buildGateway(redis, { logger: log.logger });
+
+    await request(app).get('/api/v1/health').expect(200);
+
+    const errors = log
+      .parsedLines<{ level: number }>()
+      .filter((line) => line.level >= 50);
+    expect(errors).toEqual([]);
+  });
+
   // The attack: whoever sends the request writes their own `X-Forwarded-For`, with a new fake
   // address each time, hoping each one counts as a new person with a fresh limit. nginx appends
   // the real address on the right, and with 1 trusted hop Express reads only that rightmost

@@ -41,8 +41,9 @@ const redis = createRedisClient({
 });
 
 // The server comes first and starts listening last. The shutdown needs the server, and the app
-// needs the shutdown's readiness check, so this order gives each of them what it needs. And when
-// the first request arrives, everything it uses already exists.
+// needs the shutdown's readiness check, so this order gives each of them what it needs. The app
+// itself is created only after the wait for Redis below. And when the first request arrives,
+// everything it uses already exists.
 const server = createServer();
 setServerTimeouts(server);
 
@@ -55,25 +56,6 @@ const { checkReady, stop } = createShutdown({
   resources: [{ name: 'redis', closeFn: () => redis.close() }],
   exitFn: process.exit,
 });
-
-const app = createApp({
-  logger,
-  trustProxyHops: config.TRUST_PROXY_HOPS,
-  // Who may send writes: our own site first, then any other site allowed to call the API.
-  allowedOrigins: [config.PUBLIC_ORIGIN, ...config.CORS_ALLOWED_ORIGINS],
-  // Who may read answers from another origin: only the other sites.
-  corsOrigins: config.CORS_ALLOWED_ORIGINS,
-  readinessChecks: [checkReady],
-  // Rate-limit counts live in Redis, so every gateway instance shares them. Each limiter gets its
-  // own store, under its own key prefix (`rl:default:...`). The Redis client is not connected
-  // yet at this point, and needs not be: a store only sends commands when requests arrive.
-  rateLimitStore: (name) => createRedisStore(redis, name),
-  rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
-});
-
-// An Express app is a function that takes a request and a response, which is exactly what the
-// server passes on for every request.
-server.on('request', app);
 
 // Before `listen`, so a stop is handled during startup too. In a container, a `SIGTERM` without a
 // handler is ignored, and Docker would wait and then kill the process.
@@ -97,6 +79,30 @@ if (!redisConnected) {
     'Redis not reachable, starting without it',
   );
 }
+
+// After the wait for Redis, on purpose. Creating a rate limiter makes its store load its Lua
+// script into Redis straight away (`SCRIPT LOAD`, see `createRedisStore`). Before `connect()`, the
+// Redis client refuses every command ("The client is closed"), so each limiter would log an
+// `error` on every start, even with Redis up: a false alert on every deploy. Created here, the
+// script loads at startup whenever Redis is there. If Redis is really down, each limiter logs one
+// `error`, and its store loads the script on the first request once Redis is back.
+const app = createApp({
+  logger,
+  trustProxyHops: config.TRUST_PROXY_HOPS,
+  // Who may send writes: our own site first, then any other site allowed to call the API.
+  allowedOrigins: [config.PUBLIC_ORIGIN, ...config.CORS_ALLOWED_ORIGINS],
+  // Who may read answers from another origin: only the other sites.
+  corsOrigins: config.CORS_ALLOWED_ORIGINS,
+  readinessChecks: [checkReady],
+  // Rate-limit counts live in Redis, so every gateway instance shares them. Each limiter gets its
+  // own store, under its own key prefix (`rl:default:...`).
+  rateLimitStore: (name) => createRedisStore(redis, name),
+  rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
+});
+
+// An Express app is a function that takes a request and a response, which is exactly what the
+// server passes on for every request.
+server.on('request', app);
 
 // `server.listen`, not `app.listen`: Express's version creates a second server, without our
 // timeouts and unknown to the shutdown, and that one would answer the requests.

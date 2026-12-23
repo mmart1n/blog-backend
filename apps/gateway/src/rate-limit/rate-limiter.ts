@@ -135,8 +135,11 @@ export function createRateLimiter({
     // - `error`: something is wrong and the limit may not work as meant. Two cases:
     //   - At startup, the library checks our setup and finds a mistake, for example `trust proxy`
     //     set to `true`, so every IP address could be faked.
-    //   - The gateway started while Redis was down, so the store could not load its Lua script.
-    //     One line per limiter; the store loads it on the first request once Redis is back.
+    //   - The store could not load its Lua script, which it does as soon as the limiter is
+    //     created. One line per limiter; the store loads it on the first request once Redis is
+    //     back. This is why `main.ts` creates the app only after the Redis client has connected:
+    //     before that, the Redis client refuses every command, and this `error` would appear on
+    //     every start, even with Redis up.
     // - `warn`: a notice about our own options that still work, for example an option the
     //   library has deprecated, or one whose meaning changed between versions (`limit: 0`
     //   used to mean "no limit", now it blocks every request). Worth fixing at the next upgrade.
