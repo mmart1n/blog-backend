@@ -41,6 +41,26 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **The one default we turn off:** `Strict-Transport-Security` (HSTS). After one HTTPS visit, it makes the browser refuse plain HTTP to this host for a year, so a network attacker cannot downgrade the connection. That is right for a real domain, but browsers remember it per host name, not per port: sent from `https://localhost`, it could block `http://localhost` for every other project on the machine. The production edge sets it instead (ADR 0009).
 - **Where:** first middleware in the gateway, so every response carries the headers, errors included. Swagger UI (M7) will need a looser `Content-Security-Policy` on its own route.
 
+**express-rate-limit**
+- **What:** Express middleware that counts requests per key (for us the IP address) in a time window, and stops a request once the count is over the limit. It also sets the headers that tell the FE where it stands:
+  - `RateLimit: "default"; r=297; t=42`: under the limit named `default`, 297 requests are left, and the window resets in 42 s.
+  - `RateLimit-Policy: "default"; q=300; w=60`: the rule itself, 300 requests per 60 s.
+  - `Retry-After: 42` on the `429`: how many seconds to wait.
+- **Gap it fills:** nothing else in the stack stops one sender from flooding the API, guessing passwords or running up the translation bill. helmet sets headers, CORS and the `Origin` check decide who may send, but none of them counts. ADR 0006 has the limits, ADR 0018 how they are built.
+- **Where:** `apps/gateway/src/rate-limit/rate-limiter.ts`. `createRateLimiter({ policy, store, logger })` wraps it, so every limit answers the same way: over the limit, `429 RATE_LIMITED` as `problem+json`; store down, our fail-open or fail-closed rule. The default limit (300 a minute) covers everything under `/api` in `app.ts`; the stricter ones come with their routes (M5, M9, M12).
+- **Pitfall: one store per limiter.** The counts live in the store, so two limiters sharing one would count into the same keys, and login attempts would use up the general limit. The library notices and logs `ERR_ERL_STORE_REUSE`. Each limiter gets its own store from `rateLimitStore(name)`.
+- **Pitfall: `passOnStoreError`.** The library's own answer to "the store failed" is one switch for that limiter: `true` lets the request through but logs at `error` every time (an outage becomes hundreds of Sentry events), `false` hands Redis's raw error on, which our error middleware turns into a plain `500`. Neither fits, so our wrapper decides instead: one `warn` line and through (open), or `503 RATE_LIMIT_UNAVAILABLE` (closed).
+- **Pitfall: the key is only as good as `req.ip`.** It comes from `trust proxy` (see [Trusted client IP for rate limiting](#production-patterns)). IPv6 addresses are grouped by their first 56 bits, because one home connection usually gets a whole block and could otherwise pick a new address, and a fresh limit, for every request.
+- **Pitfall: Express 5 paths.** `app.use('/api/*', limiter)` throws at startup ("Missing parameter name"): Express 5 needs a named wildcard (`/*splat`). `app.use('/api', limiter)` already matches everything under `/api`, so no wildcard is needed.
+
+**rate-limit-redis**
+- **What:** a store for `express-rate-limit` that keeps the counts in Redis instead of in the gateway's memory.
+- **Gap it fills:** the library's default store is a JavaScript object inside one process. With two gateway instances, each has its own counts, so someone gets twice the limit by landing on both, and every restart or deploy resets everyone. In Redis, every instance shares one count per key.
+- **How it counts:** with a small Lua script that Redis runs as one step: add 1, set the expiry if the key is new, return the count and the time left. Two requests arriving at the same moment can't both read the old count, which separate `INCR` and `EXPIRE` calls would allow. The store loads the script once and then calls it by its hash (`EVALSHA`), so the script isn't sent with every request.
+- **Where:** `createRedisStore(redis, name)` in `rate-limiter.ts`, called from `main.ts` with the shared Redis client. Keys look like `rl:default:203.0.113.7`; `redis-cli KEYS 'rl:*'` shows them.
+- **Pitfall: a restarted Redis forgets the script.** It then answers `NOSCRIPT`. The store loads the script again and retries by itself, and an integration test restarts Redis to prove it. Without that, every request after a Redis restart would fail until the gateway was restarted too.
+- **Pitfall: the `sendCommand` adapter.** The store doesn't know our Redis client; it gets a function that sends raw commands. The one-liner in its README doesn't compile with node-redis 6 types, so ours casts the reply (`as Promise<RedisReply>`), with a comment saying why.
+
 ## Monorepo and tooling
 
 **Nx**
@@ -58,6 +78,7 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** the test runner, with built-in coverage (V8).
 - **Why:** fast, native ESM and TypeScript support, and a Jest-compatible API.
 - **Where:** `*.spec.ts` beside the code. `npm test`.
+- **Pitfall: the VS Code extension loads the wrong config.** The Vitest extension treats every file named like a Vitest config as one. `nx typecheck` writes type-only copies of ours into `out-tsc/` (`vitest.config.d.mts`), and the extension's default exclude skips `*.d.ts` but not `*.d.mts`, so the test panel fails with "config must export or return an object". `.vscode/settings.json` adds `**/out-tsc/**` to `vitest.configSearchPatternExclude`. The command line was never affected.
 
 **Supertest**
 - **What:** sends HTTP requests to an Express app in tests without opening a real port.
@@ -66,7 +87,9 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 **Testcontainers**
 - **What:** starts real services (Redis now; Postgres, OpenSearch later) in Docker from inside a test, on a free random port, and removes them when the tests end.
 - **Gap it fills:** unit tests fake the outside world, so they cannot prove that the code works with the real thing: the real protocol, real errors, real reconnects. A shared database or Redis that every test run uses leaves data behind and breaks when two runs overlap. Each Testcontainers run gets its own fresh container.
-- **Where:** files ending in `.integration.spec.ts`, run by each project's `test-integration` target (`vitest.integration.config.mts`): `npm run test:integration`, and the `integration` job in CI. First user: `libs/redis` (commands, the connection name, an outage and recovery). Needs Docker running; `npm test` does not.
+- **Where:** files ending in `.integration.spec.ts`, run by each project's `test-integration` target (`vitest.integration.config.mts`): `npm run test:integration`, and the `integration` job in CI. Used by `libs/redis` (commands, the connection name, an outage and recovery) and the gateway's rate limiting (a count shared by two instances, a faked `X-Forwarded-For`, fail open and closed, a Redis restart). Needs Docker running; `npm test` does not.
+- **Shared helpers:** `libs/integration-test-helpers` (`@blog/integration-test-helpers`) starts, stops and restarts the Redis container the same way for every project: `startRedis()`, `stopRedis(container, redis)`, `restartRedis(port, redis)`. The stop and restart helpers wait for the Redis client's own `error` and `ready` events, so a test continues only once the client has really noticed the outage or the recovery. The test files themselves stay beside the code they test. The lib is tagged `type:testing` and imports none of our libs, so it can never form a loop with the libs that use it. A helper that needs no Docker stays in its own lib's `testing` entry point instead (`@blog/observability/testing`).
+- **Pitfall: an import from a spec still changes the build.** `nx sync` adds a TypeScript reference for every project a project imports, spec files included, to its `tsconfig.lib.json`. So a project whose specs use the helpers (`libs/redis`, the gateway) references the helpers lib, and `tsc --build` in its Dockerfile needs that lib's files. The gateway image copies `libs/integration-test-helpers/` in its build stage for that, and the final image still contains none of it, Testcontainers included. Lint keeps it that way: `@nx/dependency-checks` fails if production code imports the helpers.
 - **Cleanup:** a small extra container, Ryuk, watches the test process and removes every container it started, even if the tests crash. So `docker ps` is empty after a run.
 - **Pitfall: a restart changes the port.** `container.restart()` maps the container to a new random host port, so a client still pointing at the old one never reconnects. The outage test stops the container and starts a new one on the same host port instead.
 - **Pitfall: slow first start.** The first run pulls the image, which can take longer than a normal test timeout. The integration config gives hooks 120 s and tests 30 s.
@@ -284,7 +307,7 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
   - **`trust proxy = true` (trust all):** Express takes the leftmost `X-Forwarded-For` entry, which the client wrote itself. An attacker sends a new fake IP with each request, gets a fresh limit every time, and can brute-force login without limit.
 - **The fix:** trust exactly the number of proxy hops we run: `TRUST_PROXY_HOPS`, passed to `app.set('trust proxy', n)` in the gateway (edge security PR). Locally that is 1, because nginx overwrites the header with the real peer address; `compose.yaml` fixes it at 1 for `npm run stack`. The hop count changes with the hosting choice at M14: a Cloudflare Tunnel or a CloudFront + ALB setup adds hops.
 - **Why the default is 0:** the two mistakes are not equal. Trusting a proxy that is not there lets anyone fake their IP; not trusting one that is there only makes everyone share one counter. A forgotten setting should cause the harmless one (ADR 0015).
-- **Tests:** the edge security PR checks that the value reaches Express (`app.get('trust proxy')`). The rate limiting PR adds the end-to-end test: a spoofed `X-Forwarded-For` must not get a fresh limit.
+- **Tests:** `app.spec.ts` checks that the value reaches Express (`app.get('trust proxy')`). `rate-limiter.integration.spec.ts` checks the result against a real Redis: with 1 hop, two requests with different fake left entries but the same rightmost one share a count, and with 0 hops two completely different headers share one too, because the header is ignored.
 
 **Loading OpenTelemetry before the app** (M4, tracing PR)
 - **What:** OpenTelemetry's auto-instrumentation records a span for each request by patching `http` and `express` while they are being loaded.

@@ -130,8 +130,9 @@ CORS decides who may **read** an answer. It does not protect against writes: tha
 |---|---|---|---|---|
 | `X-Request-Id` | response | Our correlation id: finds every log line of the request. One sent by the client is ignored. | a UUIDv7 | Used |
 | `traceparent` | request | Carries the OpenTelemetry trace from service to service (W3C standard). | `00-<trace id>-<span id>-01` (`01`: recorded, `00`: not) | M4, tracing PR |
-| `Retry-After` | response | Sent with `429` or `503`: when to try again. | seconds: `42`, or a date | M4, rate limiting PR |
-| `RateLimit` / `RateLimit-Policy` | response | How much of the limit is left. Still a draft standard; many APIs send `X-RateLimit-Limit`, `-Remaining` and `-Reset` instead. | depends on the version | Know |
+| `Retry-After` | response | Sent with `429` or `503`: when to try again. The gateway sends it with every `429 RATE_LIMITED`; its `503 RATE_LIMIT_UNAVAILABLE` has none, because nobody knows when Redis will be back. | seconds: `42`, or a date | Used |
+| `RateLimit-Policy` | response | The rule of the limit this response counts against: its name, how many requests (`q`, quota) per how many seconds (`w`). On every `/api` response. Still an IETF draft (draft-8 format here). | `"default"; q=300; w=60` | Used |
+| `RateLimit` | response | The state of that limit right now: requests left (`r`), seconds until the count resets (`t`). On every `/api` response. Many APIs send the older `X-RateLimit-Limit`, `-Remaining` and `-Reset` instead; the gateway does not. | `"default"; r=297; t=42` | Used |
 | `Location` | response | Where to go (`301`, `302`, `307`, `308`), or the URL of what was just created (`201`). | `/posts/new-slug`, or a full URL | Know |
 | `Allow` | response | Sent with `405`: the methods this URL supports. | `GET, HEAD` | Know |
 | `Idempotency-Key` | request | A client-chosen id, so a retried `POST` is not carried out twice. Common in payment APIs. | a UUID | Know |

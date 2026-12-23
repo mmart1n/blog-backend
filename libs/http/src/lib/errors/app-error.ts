@@ -98,3 +98,52 @@ export class ValidationError extends AppError {
     this.issues = issues;
   }
 }
+
+/**
+ * 429: the client sent too many requests in the limit's time window (ADR 0006). Nothing is wrong
+ * with the request itself: the same request, sent again after the wait, will work.
+ *
+ * Not 403. A 403 says "no, and asking again won't help", so a client would give up for good
+ * instead of waiting. 429 is the status that means "wait", and the one clients and libraries
+ * know to retry after the `Retry-After` header.
+ *
+ * The code is fixed, unlike `NotFoundError`: "too many" comes in one kind only. Which limit was
+ * hit (login, search, ...) is in the response's `RateLimit-Policy` header, not in the code.
+ *
+ * `Retry-After` is not part of this error. The rate-limit library sets it on the response before
+ * it hands over to us, and the error middleware leaves headers that are already set alone.
+ *
+ *   throw new TooManyRequestsError();
+ */
+export class TooManyRequestsError extends AppError {
+  constructor(detail?: string) {
+    super({ status: 429, code: ErrorCode.RATE_LIMITED, detail });
+  }
+}
+
+/**
+ * 503: the request is fine, but something it depends on is down right now, so it was refused
+ * without being processed. Retrying later is safe, and may work.
+ *
+ * Not 500, which says "a bug on our side": nothing crashed, the refusal is on purpose. Not 429
+ * either: the client did nothing wrong, and telling it to slow down would be a lie.
+ *
+ * A category, like `NotFoundError`: the status is fixed and the code says what is down.
+ * `RATE_LIMIT_UNAVAILABLE` now (fail closed: Redis is down, and an endpoint such as login must
+ * not run without its limit, or brute force would be unlimited during the outage). Later an open
+ * circuit breaker (M4, resilience) gets its own code.
+ *
+ * `cause` is the error that made the dependency count as down (for example Redis's
+ * `ClientOfflineError`). The client never sees it, but without it the log line would show a 503
+ * with no reason at all.
+ *
+ *   throw new ServiceUnavailableError(ErrorCode.RATE_LIMIT_UNAVAILABLE, { cause: err });
+ */
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    code: ErrorCode,
+    options: { detail?: string; cause?: unknown } = {},
+  ) {
+    super({ status: 503, code, ...options });
+  }
+}

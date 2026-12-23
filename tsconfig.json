@@ -20,6 +20,9 @@
     },
     {
       "path": "./libs/redis"
+    },
+    {
+      "path": "./libs/integration-test-helpers"
     }
   ]
 }

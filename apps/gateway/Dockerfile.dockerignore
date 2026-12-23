@@ -36,6 +36,12 @@
 !libs/redis/tsconfig.lib.json
 !libs/redis/src/
 
+# Compiled in the build stage only, never copied into the runtime image (see the Dockerfile).
+!libs/integration-test-helpers/package.json
+!libs/integration-test-helpers/tsconfig.json
+!libs/integration-test-helpers/tsconfig.lib.json
+!libs/integration-test-helpers/src/
+
 !apps/gateway/package.json
 !apps/gateway/tsconfig.json
 !apps/gateway/tsconfig.lib.json

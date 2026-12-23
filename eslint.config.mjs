@@ -41,9 +41,35 @@ export default [
         {
           enforceBuildableLibDependency: true,
           allow: [],
+          // Who may import whom, by the tag in each project's `package.json` (`nx.tags`). Every
+          // project has one of three tags: `type:app` (a service), `type:lib` (shared code that
+          // ships inside the services' images) and `type:testing` (test-only code that never
+          // ships).
+          // An import that breaks one of these rules is an ESLint error at the import line.
           depConstraints: [
-            { sourceTag: 'type:app', onlyDependOnLibsWithTags: ['type:lib'] },
-            { sourceTag: 'type:lib', onlyDependOnLibsWithTags: ['type:lib'] },
+            // An app may use shared libs, and the integration-test helpers in its test files. An
+            // app may never import another app: services talk over gRPC and events, not by
+            // sharing code.
+            {
+              sourceTag: 'type:app',
+              onlyDependOnLibsWithTags: ['type:lib', 'type:testing'],
+            },
+            // A lib may use other libs, and the integration-test helpers in its test files
+            // (`libs/redis` does, for its Redis outage test). A lib may never import an app.
+            // "In its test files" is not checked here, but by `@nx/dependency-checks`: a
+            // production file that imported `@blog/integration-test-helpers` would need it in its
+            // project's `dependencies`, and that rule fails lint until it is added there, where a
+            // reviewer sees it in the diff. That keeps Testcontainers out of the service images.
+            {
+              sourceTag: 'type:lib',
+              onlyDependOnLibsWithTags: ['type:lib', 'type:testing'],
+            },
+            // `libs/integration-test-helpers` may import none of our projects, only packages from
+            // npm (Testcontainers). The libs' integration tests import it, so if it imported, say,
+            // `@blog/redis`, the two would depend on each other: a circular dependency. This rule
+            // is the reason it has a tag of its own. Tagged `type:lib`, it would follow the rule
+            // above and could import any lib.
+            { sourceTag: 'type:testing', onlyDependOnLibsWithTags: [] },
           ],
         },
       ],

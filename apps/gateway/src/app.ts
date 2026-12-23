@@ -1,6 +1,7 @@
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import type { Store } from 'express-rate-limit';
 import {
   correlationMiddleware,
   requestLogger,
@@ -13,6 +14,7 @@ import {
 } from '@blog/http';
 import { probeRoutes, publicHealthRoutes } from './health/health.routes.ts';
 import type { ReadinessCheck } from './health/health.service.ts';
+import { createRateLimiter } from './rate-limit/rate-limiter.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -24,6 +26,13 @@ import type { ReadinessCheck } from './health/health.service.ts';
  */
 const JSON_BODY_LIMIT = '100kb';
 
+/**
+ * The time window of the default rate limit. A constant, not an environment variable: only the
+ * count is tuned per environment (`RATE_LIMIT_DEFAULT_PER_MINUTE`), and the variable's name
+ * promises "per minute", so the window must not be changeable separately.
+ */
+const MINUTE_IN_MS = 60_000;
+
 export interface AppOptions {
   /**
    * The service's logger, created once in `main.ts`. Required, not optional: every caller has to
@@ -31,6 +40,20 @@ export interface AppOptions {
    * logger without our redaction). Tests pass one that writes into an array, or a silent one.
    */
   logger: Logger;
+  /**
+   * Makes the store for one rate limiter, given the limiter's name (`default` now, `login` in
+   * M5): where that limiter keeps its counts. `main.ts` passes one that makes a Redis store, so
+   * every gateway instance shares the counts; tests pass `() => new MemoryStore()`, so they need
+   * no Redis.
+   *
+   * A function rather than a store: each limiter needs its own store (two limiters sharing one
+   * would count into the same keys), and the name is written once, here in `createApp`, next to
+   * its policy. With stores built in `main.ts`, the name would be written in two files that
+   * nothing keeps in step, and every new limiter would need a new option.
+   */
+  rateLimitStore: (name: string) => Store;
+  /** Requests per minute per IP address under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`). */
+  rateLimitDefaultPerMinute: number;
   /**
    * Origins allowed to send writes (the CSRF check): the site's own origin plus any CORS origins.
    * Required, like `logger`: every caller has to say which origins it means, so none can build an
@@ -111,9 +134,19 @@ export function createApp(options: AppOptions): Express {
       // The request headers a listed site's FE may send. By default `cors` allows whatever the
       // preflight asks for; a list keeps it to what the API reads.
       allowedHeaders: ['Content-Type', 'Accept-Language', 'X-CSRF-Token'],
-      // Response headers a cross-origin page may read beyond the few basic ones, so its FE can
-      // show the correlation id in an error message.
-      exposedHeaders: ['X-Request-Id'],
+      // Response headers a page from another site may read. The browser lets such a page see only
+      // a few "safe" headers (such as `Content-Type`); every other header is hidden from its
+      // JavaScript unless listed here, even though it arrived. So without this list, a FE on an
+      // allowed site would get our 429 but could not read when to retry.
+      // - `X-Request-Id`: the correlation id, so the FE can show it in an error message.
+      // - `Retry-After`: on a 429, how many seconds to wait before trying again.
+      // - `RateLimit`, `RateLimit-Policy`: how many requests are left, and which limit this is.
+      exposedHeaders: [
+        'X-Request-Id',
+        'Retry-After',
+        'RateLimit',
+        'RateLimit-Policy',
+      ],
     }),
   );
 
@@ -121,6 +154,37 @@ export function createApp(options: AppOptions): Express {
   // log line. Before the JSON parser, so a forged request is refused without spending time and
   // memory parsing its body.
   app.use(requireAllowedOrigin(options.allowedOrigins));
+
+  // The default rate limit (ADR 0006): every request under `/api` counts, per IP address, against
+  // `RATE_LIMIT_DEFAULT_PER_MINUTE`. Over it: 429 with `Retry-After`. Redis down: fail open, the
+  // request goes through with a `warn` line, because reading posts must keep working.
+  //
+  // Only `/api`. `app.use` matches by prefix, so `/api` covers `/api/v1/...` too (a `/api/*`
+  // pattern is not even valid in Express 5). The probes `/health/live` and `/health/ready` stay
+  // unlimited: Docker and Kubernetes call them every few seconds, and a 429 there would make a
+  // healthy container look broken and get it restarted.
+  //
+  // Its place in the chain, each reason from one neighbour:
+  // - After correlation and request logging: a 429 has a correlation id and a log line.
+  // - After CORS: a 429 carries the CORS headers, so a FE on another allowed site can read it;
+  //   and CORS answers preflight `OPTIONS` requests itself, so they are never counted.
+  // - After the Origin check: a forged write is refused without a trip to Redis.
+  // - Before the JSON parser: a request over the limit is refused before its body is read.
+  // Routes added later (login in M5) put their stricter limiter on the route itself, so a login
+  // request counts against both: the default here, and the login limit there.
+  app.use(
+    '/api',
+    createRateLimiter({
+      policy: {
+        name: 'default',
+        limit: options.rateLimitDefaultPerMinute,
+        windowMs: MINUTE_IN_MS,
+        failMode: 'open',
+      },
+      store: options.rateLimitStore('default'),
+      logger: options.logger,
+    }),
+  );
 
   // Parses JSON bodies into `req.body`, before the routes so every route gets it parsed. After the
   // two above, so a rejected body (malformed JSON 400, too large 413) still has a correlation id

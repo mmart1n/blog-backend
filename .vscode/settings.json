@@ -4,6 +4,12 @@
     "projectKey": "mmart1n_blog-backend"
   },
   "editor.formatOnSave": true,
+  // The Vitest extension looks for every file named like a Vitest config. `nx typecheck` writes
+  // type-only copies of ours into `out-tsc/` (`vitest.config.d.mts`), and the extension's default
+  // exclude skips `*.d.ts` but not `*.d.mts`. Loading one fails with "config must export or
+  // return an object", because a type declaration has no real default export. The defaults
+  // are kept and `out-tsc` is added.
+  "vitest.configSearchPatternExclude": "{**/node_modules/**,**/vendor/**,**/.*/**,**/*.d.ts,**/out-tsc/**}",
   "[typescript]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },

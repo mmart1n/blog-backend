@@ -42,7 +42,7 @@ The repository is public and the demo will be reachable from the internet, with 
 - Outbound HTTP goes only to allowlisted hosts from config. No user-supplied URL is ever fetched (M4).
 
 ### Rate limiting (M4, M5)
-Limits are stored in Redis. The client IP is taken from `X-Forwarded-For` only for the exact number of trusted proxy hops, set in config (`trust proxy`), so the header cannot be spoofed to get a fresh limit.
+Limits are stored in Redis. The client IP is taken from `X-Forwarded-For` only for the exact number of trusted proxy hops, set in config (`trust proxy`), so the header cannot be spoofed to get a fresh limit. How the gateway implements this is in ADR 0018.
 
 | Scope | Key | Starting limit |
 |---|---|---|
