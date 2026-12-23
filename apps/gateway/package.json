@@ -16,6 +16,12 @@
           "command": "node --watch --env-file-if-exists=.env --conditions=@blog/source apps/gateway/src/main.ts",
           "cwd": "{workspaceRoot}"
         }
+      },
+      "test-integration": {
+        "command": "vitest run --config vitest.integration.config.mts",
+        "options": {
+          "cwd": "{projectRoot}"
+        }
       }
     }
   },
