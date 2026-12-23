@@ -70,6 +70,13 @@ result in the cache with a TTL.
 A popular cache entry expires, and many requests miss it at the same moment, so all of them hit the
 database at once.
 
+### Cardinality
+
+How many different values something can have. `http.response.status_code` has low cardinality (a
+few dozen codes); a user id or a full URL with ids in it has high cardinality (millions). Tracing
+and metrics backends index values, and each new value costs memory, so high-cardinality values
+make them slow and expensive when used as something to search or group by.
+
 ### Client
 
 Whoever sends the request; the server is whoever answers. The word depends on which conversation you
@@ -91,6 +98,13 @@ AWS's monitoring service: graphs of metrics (memory, CPU, errors) and alarms whe
 Several Redis primaries that together hold one dataset, each holding a part of the keys (see
 sharding and hash slot). Used when the data or the traffic is too big for one server. The client
 must be cluster-aware, so it sends each command to the server that holds that key.
+
+### Collector
+
+The OpenTelemetry Collector: a separate program that receives telemetry from many services,
+changes or filters it, and forwards it to one or more backends. Like a post office sorting
+centre: every service drops its parcels at the same address, and the centre decides where each
+one goes.
 
 ### Connection
 
@@ -152,6 +166,19 @@ Several instances that ask a Redis stream for messages under the same group name
 work: each message is given to only one of them. Redis doesn't divide the messages in advance; each
 member takes the next one whenever it's free. Full story, with crashes and scaling:
 [Streams, in the Redis doc](redis.md#what-lives-where).
+
+### Context
+
+In OpenTelemetry: "what is going on right now" for the piece of code that runs, mainly the
+active span. Kept in `AsyncLocalStorage`, so each request sees its own, even though hundreds run
+at the same time on one thread. A new span takes the active one as its parent.
+
+### Context propagation
+
+Passing the trace id from one service to the next inside the request itself, so both services'
+spans end up in one trace. For HTTP it's the `traceparent` header; for gRPC, the metadata; for a
+queue message, its attributes. Like a relay race baton: without it, the next runner starts a new
+race.
 
 ### Copy-on-write
 
@@ -246,6 +273,12 @@ What it saves depends on how the server computes the tag:
 Redis deleting keys by itself to free memory when it reaches `maxmemory`, chosen by its
 `maxmemory-policy`.
 
+### Exporter
+
+The part of the OpenTelemetry SDK that sends finished spans (or metrics, or logs) out of the
+process, in a given format to a given address. The OTLP exporter sends them to Jaeger or a
+Collector; the in-memory exporter keeps them in an array for tests.
+
 ### Fail closed
 
 When a check cannot run (because what it depends on is down), refuse the request. A bank vault stays
@@ -314,6 +347,12 @@ One running copy of a program: one [process](#process), usually in its own conta
 instances are two processes running the same code, usually behind a load balancer. Adding instances
 is how a Node service scales.
 
+### Instrumentation
+
+Code that records telemetry (spans, metrics) about a program. Automatic instrumentation is a
+package that does it for a library without changes to your code, for example one span per Express
+request; manual instrumentation is spans you create yourself for your own work.
+
 ### Jitter
 
 A small random amount added to a delay or a TTL, so that many clients do not act at the same
@@ -360,14 +399,33 @@ often** each key is read and deletes the least popular one.
 A small programming language that Redis can run inside the server. You send a script, and Redis
 runs it as one atomic step, so it can read a value, decide, and write, with nothing else in between.
 
+### Monkey patching
+
+Replacing a function of another module at runtime with your own version, which usually does
+something extra and then calls the original. OpenTelemetry's instrumentations wrap
+`http.Server`'s request handling this way to time every request. It only affects code loaded
+after the patch is installed.
+
 ### Multi-AZ
 
 Copies spread over several availability zones, so losing one zone does not lose the service.
+
+### Observability
+
+How well you can tell what a running system is doing, and why, from what it reports about itself
+(logs, metrics, traces), without adding new code first. "Is it slow, where, and why?" should be
+answerable from the outside.
 
 ### Optimistic locking
 
 Do not lock in advance; instead, at save time, check whether someone else changed the data meanwhile,
 and if so, cancel and retry. Like an HTTP `If-Match` header with an ETag. Redis does it with `WATCH`.
+
+### OTLP
+
+The OpenTelemetry Protocol: the standard format for sending telemetry over the network, over gRPC
+(port 4317) or HTTP (port 4318). Jaeger, Grafana, Datadog and AWS all accept it, so a service that
+speaks OTLP can send to any of them.
 
 ### Parameter group
 
@@ -448,6 +506,21 @@ Looking at a few randomly picked items instead of all of them, and deciding from
 checking the dates on 5 random yogurts instead of all 10,000. Much faster, and nearly as good as
 checking everything.
 
+In tracing, it means keeping only some traces: for example 10% of requests, decided at the start
+(head sampling), or every trace with an error, decided at the end (tail sampling).
+
+### Self time
+
+How long a span worked on its own: its duration minus the time covered by the spans under it. A
+request span of 3000 ms whose child took 2990 ms has a self time of 10 ms: it was mostly waiting.
+The span with the biggest self time is where the time really went.
+
+### Semantic conventions
+
+OpenTelemetry's fixed names for common attributes, so every library and backend means the same
+thing by them: `http.request.method`, `http.response.status_code`, `http.route`, `db.system`.
+Like agreed column names in a shared spreadsheet.
+
 ### Sentinel
 
 Small watcher processes (usually three, so they can vote) that check a Redis primary. When it dies,
@@ -479,6 +552,17 @@ why "give me ranks 1 to 10" and "insert with this score" are both fast.
 The state of all the data at one moment, saved as a file. Redis's RDB file is one; ElastiCache
 backups are snapshots.
 
+### Span
+
+One piece of work in a trace, with a start and an end: handling an HTTP request, one Redis
+command, one call to another service. It has its own id, the trace id, the id of its parent span,
+a name and details (attributes). Drawn as one bar in a waterfall.
+
+### Telemetry
+
+The data a program sends about itself while it runs: logs, metrics and traces. From the Greek for
+"measuring from far away", like a car's dashboard sent to the garage.
+
 ### Thread
 
 A line of execution inside a [process](#process) that runs code one step after another; one thread
@@ -507,16 +591,34 @@ instant Redis comes back, which overloads it again. Jitter spreads them out.
 The encryption behind HTTPS. `rediss://` is Redis over TLS, so nobody on the network can read the
 password or the data.
 
+### Trace
+
+The timeline of one request across every service it touched: all its spans, connected into a tree
+by their parent links, sharing one trace id. Like a parcel's tracking page: every stop, and how
+long it waited at each.
+
 ### TTL
 
 Time to live: how long a key lives before Redis deletes it by itself. `SET k v EX 60` is gone after
 60 seconds.
+
+### Vendor lock-in
+
+Being tied to one company's product because leaving would mean rewriting a lot. Tracing with a
+vendor's own library locks you in; tracing with OpenTelemetry doesn't, because every major vendor
+accepts its format.
 
 ### Visibility timeout
 
 SQS: while a consumer works on a message, the message is hidden from other consumers for this long.
 If the consumer does not delete it in time (because it crashed), it becomes visible again and is
 retried.
+
+### Waterfall
+
+The usual picture of a trace: one horizontal bar per span, indented under its parent, its length
+showing how long it took. Bars that overlap ran at the same time. Like the Network tab in the
+browser's DevTools, across several programs.
 
 ### Worker
 
