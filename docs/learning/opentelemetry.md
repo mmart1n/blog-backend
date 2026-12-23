@@ -329,6 +329,39 @@ Two things follow from the batching, both worth knowing for interviews:
 
 OTLP runs over two transports, on two standard ports: **4317** for gRPC and **4318** for HTTP.
 
+### The npm packages we use
+
+OpenTelemetry is split into many small packages, so a service installs only the parts it uses.
+Each one below has one job, and the "Part" column ties it to the pieces described above.
+
+| Package                                    | Part            | What it does here                                                                                                                                   |
+| ------------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@opentelemetry/api`                       | API             | What our code calls: reads the active span for the `traceId` on log lines. Without an SDK every call does nothing, so code that uses it never breaks |
+| `@opentelemetry/sdk-node`                  | SDK             | The engine: tracer, batch span processor, context in `AsyncLocalStorage`, `traceparent` propagation. `NodeSDK` wires them up in one object         |
+| `@opentelemetry/exporter-trace-otlp-proto` | Exporter        | Sends finished spans to Jaeger over OTLP/HTTP (port 4318), encoded as protobuf: compact binary, field numbers instead of field names                 |
+| `@opentelemetry/instrumentation-http`      | Instrumentation | Patches Node's `http`: one span per incoming request and per outgoing call, and reads and writes the `traceparent` header                             |
+| `@opentelemetry/instrumentation-express`   | Instrumentation | Patches Express: a span per middleware and route handler, and names the request span after the route (`GET /api/v1/posts/:id`)                       |
+| `@opentelemetry/instrumentation-redis`     | Instrumentation | Patches node-redis (`@redis/client`): a span per command. We record the command name only, because keys can hold session ids                         |
+| `import-in-the-middle`                     | Loader hook     | Lets the instrumentations patch packages that ES modules `import`, not only ones loaded with `require()`. Without it, Express is never patched        |
+| `@opentelemetry/context-async-hooks`       | SDK (tests)     | A dev dependency: the context manager the SDK uses. Unit tests register it on its own, so a span can be made active without starting the whole SDK   |
+
+The version numbers look mismatched (`1.10`, `0.303`, `0.75`, `3.7`) because each number means
+something different:
+
+- **1.x** (`api`): stable. The API changes as little as possible, because every library that
+  calls it depends on it.
+- **0.x** (`sdk-node`, the exporter, the `http` instrumentation): still marked experimental by
+  the OTel project, so even a minor version may change things. They are released together with
+  the stable SDK parts, and must be kept at the same version.
+- **0.75** (Express and Redis): these come from a second repository, "contrib", with its own
+  release cycle.
+- **3.7** (`import-in-the-middle`): not an OTel package at all. Datadog started it, and OTel uses
+  it.
+
+The pieces have to agree. `sdk-node` 0.303 accepts only `api` 1.10.x, and the SDK and our code
+must share one copy of the API: the SDK registers the active tracer and context in a global that
+the API reads, so a second copy would not see them.
+
 ### The Collector: an optional middle station
 
 Services can send their spans straight to the backend. Many companies put the OpenTelemetry

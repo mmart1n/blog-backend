@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { pino, stdTimeFunctions } from 'pino';
 import type { DestinationStream, LevelWithSilent, Logger } from 'pino';
+import { isSpanContextValid, trace } from '@opentelemetry/api';
 import { CENSOR, SECRET_FIELDS, scrubSecrets } from '../redaction/scrub.ts';
 import { getCorrelationId } from '../correlation/correlation.ts';
 
@@ -47,22 +48,55 @@ export interface LoggerOptions {
   destination?: DestinationStream;
 }
 
+/** The ids the mixin adds to a line. An id that does not exist is left out, not `undefined`. */
+interface IdsMixin {
+  correlationId?: string;
+  traceId?: string;
+  spanId?: string;
+}
+
 /**
- * Adds the current request's correlation id to every log line, for example
- * `{"msg":"post created","correlationId":"01938a7c-…",…}`.
+ * Adds the current request's ids to every log line, for example
+ * `{"msg":"post created","correlationId":"01938a7c-…","traceId":"4bf92f35…","spanId":"00f0…",…}`.
  *
  * pino calls this on every single line and merges the object it returns into the line. That is
- * how a service or repository gets the id on its logs without ever seeing the request: it just
- * calls `logger.info(...)`, and the id comes from the async context (see `correlation.ts`).
+ * how a service or repository gets the ids on its logs without ever seeing the request: it just
+ * calls `logger.info(...)`, and the ids come from the async context.
+ * - `correlationId`: ours, from `correlation.ts`. Always there inside a request, tracing or not.
+ * - `traceId` and `spanId`: from the active OpenTelemetry span, only when tracing is on. Paste the
+ *   `traceId` into Jaeger's "Search by Trace ID" box to open the request's waterfall. `spanId` is
+ *   the span the line was written in (a route handler, a Redis call, the request itself).
  *
- * It runs on every line, so it must stay cheap: read the id and return, nothing more.
- * Outside a request (startup, shutdown) there is no id, and it returns `{}` instead of
- * `{ correlationId: undefined }`, so those lines simply have no such field.
+ * Outside a request (startup, shutdown) there is nothing to add, so those lines have no such
+ * fields. It runs on every line, so it must stay cheap: read the ids and return, nothing more.
+ *
+ * It returns a new object on every call, on purpose. pino writes the log call's own fields INTO
+ * the returned object (`Object.assign(mixinObject, fields)`). One shared object would collect the
+ * fields of every line, so `port` from the startup line would show up on all later lines; a
+ * frozen shared object would make every log call with fields throw.
  */
-function mixin() {
+function mixin(): IdsMixin {
   const correlationId = getCorrelationId();
+  // `undefined` when no span is active: tracing off, or a line outside any request.
+  const spanContext = trace.getActiveSpan()?.spanContext();
+  // With tracing off, code that starts a span through the API gets a placeholder span whose ids
+  // are all zeros (`00000000000000000000000000000000`). Without this check, those lines would
+  // carry a trace id that leads nowhere.
+  const hasValidSpan =
+    spanContext !== undefined && isSpanContextValid(spanContext);
 
-  return correlationId ? { correlationId } : {};
+  const out: IdsMixin = {};
+
+  if (correlationId) {
+    out.correlationId = correlationId;
+  }
+
+  if (hasValidSpan) {
+    out.traceId = spanContext.traceId;
+    out.spanId = spanContext.spanId;
+  }
+
+  return out;
 }
 
 /*
@@ -140,7 +174,7 @@ export function createLogger(options: LoggerOptions): Logger {
       log: scrubSecrets,
     },
 
-    // Adds `correlationId` to every line (see `mixin` above).
+    // Adds `correlationId`, `traceId` and `spanId` to every line (see `mixin` above).
     mixin,
 
     // Layer 2, secret headers and child logger fields (see the comment above `REDACT_PATHS`).

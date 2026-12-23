@@ -34,6 +34,7 @@
     ]
   },
   "dependencies": {
+    "@opentelemetry/api": "~1.10.0",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.303.0",
     "@opentelemetry/instrumentation-express": "^0.75.0",
     "@opentelemetry/instrumentation-http": "^0.303.0",
