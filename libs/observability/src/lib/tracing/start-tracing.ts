@@ -4,6 +4,19 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { ExpressInstrumentation } from '@opentelemetry/instrumentation-express';
 import { RedisInstrumentation } from '@opentelemetry/instrumentation-redis';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
+
+// How long one send of spans may take before it is given up. It also bounds the final send in the
+// graceful shutdown, which must fit inside `SHUTDOWN_TIMEOUT_MS` (10 s, `libs/http`). The SDK's
+// own defaults would not: with Jaeger not running, the exporter retries for 8 s; with a network
+// that does not answer, the batch processor waits 30 s, the shutdown deadline kills the process,
+// and the last spans are lost anyway. 2 s is plenty for a receiver on the same network (Jaeger
+// in compose, a Collector next to the service in prod), where a send takes milliseconds.
+// A constant, not an env var, on purpose: the right value is the same everywhere, and it must
+// stay below the shutdown deadline, which is a constant too. If prod ever sent spans straight to
+// a far-away backend, OTel's standard `OTEL_BSP_EXPORT_TIMEOUT` would be the variable to add, in
+// `libs/config`, capped below the deadline.
+const EXPORT_TIMEOUT_MS = 2_000;
 
 export interface TracingOptions {
   /** Shown in Jaeger's service list and on every span (`service.name`), e.g. `gateway`. */
@@ -32,18 +45,35 @@ export function startTracing({
 
   const sdk = new NodeSDK({
     serviceName,
-    // The URL is given here, not read from `OTEL_EXPORTER_OTLP_ENDPOINT` by the SDK itself, so
-    // `libs/config` stays the only place that reads the environment. With a `url` in code, the
-    // exporter sends to exactly that URL, so we add the `/v1/traces` path that it adds only when
-    // it reads the variable itself. Trailing slashes are trimmed first, so
-    // `http://localhost:4318/` does not become `...4318//v1/traces`. Any path in the endpoint is
-    // kept (`https://collector/otlp` -> `https://collector/otlp/v1/traces`), as the OTel spec
-    // says. `-proto`: the exporter sends the spans as protobuf (a compact binary format, field
-    // numbers instead of field names) over HTTP, the OTel default. The `-http` exporter would
-    // send the same spans as JSON text, bigger but readable with curl.
-    traceExporter: new OTLPTraceExporter({
-      url: `${endpoint.replace(/\/+$/, '')}/v1/traces`,
-    }),
+    // The batch span processor collects finished spans in memory and sends them in groups, every
+    // 5 s or when 512 are waiting, so a request never waits for Jaeger. We create it ourselves
+    // instead of passing `traceExporter`, because only then can its timeout be set (see
+    // `EXPORT_TIMEOUT_MS`). In `@opentelemetry/sdk-trace` 3.x it takes ONE options object,
+    // `{ exporter, ... }`. Most examples online show the 2.x form `(exporter, options)`, which
+    // fails the typecheck and, at runtime, crashes on the first send.
+    spanProcessors: [
+      new BatchSpanProcessor({
+        // The URL is given here, not read from `OTEL_EXPORTER_OTLP_ENDPOINT` by the SDK itself,
+        // so `libs/config` stays the only place that reads the environment. With a `url` in code,
+        // the exporter sends to exactly that URL, so we add the `/v1/traces` path that it adds
+        // only when it reads the variable itself. Trailing slashes are trimmed first, so
+        // `http://localhost:4318/` does not become `...4318//v1/traces`. Any path in the endpoint
+        // is kept (`https://collector/otlp` -> `https://collector/otlp/v1/traces`), as the OTel
+        // spec says. `-proto`: the exporter sends the spans as protobuf (a compact binary format,
+        // field numbers instead of field names) over HTTP, the OTel default. The `-http` exporter
+        // would send the same spans as JSON text, bigger but readable with curl.
+        exporter: new OTLPTraceExporter({
+          url: `${endpoint.replace(/\/+$/, '')}/v1/traces`,
+          // The exporter's own limit for one send, its retries included (default 10 s). With it,
+          // the exporter itself gives up: a refused connection ends in under 1 s, and no retries
+          // go on after the processor below has stopped waiting.
+          timeoutMillis: EXPORT_TIMEOUT_MS,
+        }),
+        // The processor's limit for the whole export (default 30 s). This is the one that bounds
+        // the shutdown: it holds even when the connection hangs and the exporter never answers.
+        exportTimeoutMillis: EXPORT_TIMEOUT_MS,
+      }),
+    ],
     // Traces only, for now. Without these two empty lists the SDK also starts OTLP exporters for
     // metrics and logs, which read `OTEL_EXPORTER_OTLP_ENDPOINT` from the environment by
     // themselves and post to `/v1/metrics` and `/v1/logs`. Jaeger stores traces only: it answers
