@@ -83,3 +83,26 @@ export const redisEnvSchema = z.object({
       'must be a redis:// or rediss:// URL with a host, such as redis://:password@localhost:6379',
   }),
 });
+
+/**
+ * Where a service sends its trace spans: the base URL of an OTLP receiver (Jaeger locally, a
+ * Collector in prod), such as `http://localhost:4318`. 4318 is the OTLP-over-HTTP port. Optional
+ * on purpose: unset means tracing is off, so unit tests, CI and a quick start need no Jaeger.
+ * The name is the standard OpenTelemetry one, so anyone who knows OTel recognises it.
+ */
+export const tracingEnvSchema = z.object({
+  OTEL_EXPORTER_OTLP_ENDPOINT: z
+    .url({
+      // `http` or `https` only. Refuses `localhost:4318`, which a URL parser reads as the scheme
+      // `localhost`, and `grpc://...`: we send OTLP over HTTP, not gRPC (port 4317).
+      protocol: /^https?$/,
+      // A real host name is required, so `http://` with no host is refused.
+      hostname: z.regexes.hostname,
+      // The rule and an example, so a typo gives a startup error that says how to fix it.
+      error:
+        'must be an http:// or https:// URL with a host, such as http://localhost:4318',
+    })
+    // Not set: `undefined`, and tracing stays off. Set but empty (`OTEL_EXPORTER_OTLP_ENDPOINT=`)
+    // is refused, because an empty value is more likely a mistake than a way to turn tracing off.
+    .optional(),
+});

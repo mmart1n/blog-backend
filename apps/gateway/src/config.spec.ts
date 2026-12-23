@@ -84,4 +84,22 @@ describe('loadConfig', () => {
     vi.stubEnv('REDIS_URL', undefined);
     expect(() => loadConfig()).toThrow(ConfigError);
   });
+
+  // Tracing is optional: without the endpoint the gateway still starts, with tracing off. If the
+  // variable became required, CI and every machine without Jaeger would fail to start.
+  // `toBeUndefined` on the field, not `toMatchObject({ X: undefined })`: an unset optional
+  // field is left out of the parsed object, and `toMatchObject` would demand the key exist.
+  it('starts without tracing', () => {
+    vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', undefined);
+    expect(loadConfig().OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
+  });
+
+  // The gateway's schema really includes the tracing variable. If `tracingEnvSchema` were left
+  // out of it, zod would drop the value and tracing would stay off even with Jaeger running.
+  it('reads OTEL_EXPORTER_OTLP_ENDPOINT when set', () => {
+    vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://localhost:4318');
+    expect(loadConfig()).toMatchObject({
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
+    });
+  });
 });
