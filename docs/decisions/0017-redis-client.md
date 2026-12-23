@@ -16,7 +16,7 @@ The gateway is the first service to use Redis (sessions, rate limits, cache; lat
 - **One Redis for everything, with `maxmemory-policy noeviction`.** Every key the code writes has a TTL, and memory is sized well above use. When ElastiCache is set up, its parameter group must set `noeviction`, because its default (`volatile-lru`) silently deletes keys with a TTL when memory runs low: that would log users out and reset rate limits. Locally the Redis default is already `noeviction`.
 
 ## Consequences
-- Every feature that uses Redis has to handle `ClientOfflineError` (or any rejection) as ADR 0006 says. Rate limiting (M4) is the first.
+- Every feature that uses Redis has to handle `ClientOfflineError` (or any rejection) as ADR 0006 says. Rate limiting (M4) is the first, in ADR 0018.
 - For up to 3 s at startup, and during an outage, the features that use Redis fail while the rest of the site works.
 - Nothing in the readiness probe shows a Redis outage. It shows in the logs: the one `error` line, which also becomes a Sentry event once Sentry is added (M4).
 - With `noeviction`, a full Redis refuses writes (`OOM` errors) instead of deleting keys. That fails loudly, and is the reason memory is sized with a margin.

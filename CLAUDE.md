@@ -95,7 +95,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
 - Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
-- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`. Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
+- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
