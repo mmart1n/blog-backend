@@ -25,6 +25,12 @@
       "types": "./dist/tracing.d.ts",
       "import": "./dist/tracing.js",
       "default": "./dist/tracing.js"
+    },
+    "./error-reporting": {
+      "@blog/source": "./src/error-reporting.ts",
+      "types": "./dist/error-reporting.d.ts",
+      "import": "./dist/error-reporting.js",
+      "default": "./dist/error-reporting.js"
     }
   },
   "nx": {
@@ -50,6 +56,7 @@
     "@opentelemetry/instrumentation-redis": "^0.75.0",
     "@opentelemetry/sdk-node": "^0.303.0",
     "@opentelemetry/sdk-trace": "3.2.0",
+    "@sentry/node": "^11.29.0",
     "import-in-the-middle": "^3.7.2",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
