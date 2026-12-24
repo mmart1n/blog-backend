@@ -23,9 +23,9 @@ const SERVICE = 'tail-sampling-test';
 /**
  * A tracer provider that sends to one Jaeger only. Two Jaegers (0% and 100%) need two providers,
  * which is why this is not `startTracing`: that registers a global provider, OpenTelemetry allows
- * one global per process, and a second registration is ignored with only a warning, so its spans
- * would never reach the second Jaeger. A provider that is never `.register()`ed touches no global
- * state.
+ * one global per process, and a second registration is ignored without a word (it returns
+ * `false`), so its spans would never reach the second Jaeger. A provider that is never
+ * `.register()`ed touches no global state.
  */
 function createProvider(jaeger: StartedTestContainer): TracerProvider {
   return new TracerProvider({
