@@ -87,6 +87,14 @@ updates:
     groups:
       compose-images:
         patterns: ['*']
+    ignore:
+      # A Postgres major version cannot read the data directory of the previous one ("database
+      # files are incompatible with server"), so a bump would break every existing local volume.
+      # Moving to a new major is one deliberate PR: the version must also be offered by RDS (the
+      # production target) and supported by Prisma, and existing data moves with a dump and
+      # restore or `pg_upgrade`. Patch updates and new digests of the current major still arrive.
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
 
   # The Trivy version CI runs (.github/trivy/Dockerfile). The cooldown proposes a release only
   # after it has been public for 7 days. In March 2026 malicious Trivy releases and tags were
