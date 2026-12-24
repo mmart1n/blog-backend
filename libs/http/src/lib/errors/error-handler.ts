@@ -11,6 +11,16 @@ import { AppError, NotFoundError, ValidationError } from './app-error.ts';
 import { ERROR_TITLES } from './error-titles.ts';
 import { negotiateLocale } from '../i18n/negotiate-locale.ts';
 
+export interface ErrorHandlerOptions {
+  /**
+   * Called with every unexpected error (any 5xx), to send it to an error tracker: Sentry in the
+   * services (ADR 0021). A plain function, not Sentry's own type, so this lib knows nothing about
+   * Sentry: `main.ts` decides what reporting means, and tests pass a `vi.fn()` or nothing.
+   * Leave it out and errors are only logged, as in a service without `SENTRY_DSN`.
+   */
+  reportError?: (error: unknown, context: { correlationId?: string }) => void;
+}
+
 /**
  * Turns an `AppError` into the RFC 9457 body the client receives.
  *
@@ -197,9 +207,12 @@ export function notFoundHandler(): RequestHandler {
  * `req` is unused. With 3, Express would treat it as a normal middleware and never pass it errors.
  *
  * Express 5 sends it every error: one thrown in a route, one passed to `next(err)`, and a rejected
- * promise from an async route.
+ * promise from an async route. Because every error passes through here, this is also the one
+ * place that hands unexpected ones to `reportError`.
  */
-export function errorHandler(): ErrorRequestHandler {
+export function errorHandler({
+  reportError,
+}: ErrorHandlerOptions = {}): ErrorRequestHandler {
   // `err` is `unknown`, not `Error`: JavaScript can throw anything (`throw 'oops'`,
   // `throw { code: 1 }`), so we must not assume it has `.message` or `.stack`.
   return (err: unknown, req, res, next) => {
@@ -243,6 +256,12 @@ export function errorHandler(): ErrorRequestHandler {
     // Only for 5xx: a 4xx is the client's mistake and expected, so a stack would only be noise.
     if (error.status >= 500) {
       res.err = err instanceof Error ? err : error;
+      // Reported for the same reason, and with the same original error: its stack points at the
+      // bug, our wrapper's would point here. 4xx never go to the tracker: a bot trying random
+      // URLs would bury real failures under thousands of 404s (the same rule as Jaeger's tail
+      // sampling). The correlation id is the request's `X-Request-Id`, so the id a user quotes
+      // finds the error in Sentry as well as in the logs. `?.`: no reporter, no call.
+      reportError?.(err, { correlationId: getCorrelationId() });
     }
 
     // The title is in the client's language (`Accept-Language`, en or bg, anything else en).

@@ -9,11 +9,16 @@ import {
 import { correlationMiddleware, requestLogger } from '@blog/observability';
 import { captureLogger, UUID_V7_PATTERN } from '@blog/observability/testing';
 import {
+  AppError,
   NotFoundError,
   TooManyRequestsError,
   ValidationError,
 } from './app-error.ts';
-import { errorHandler, notFoundHandler } from './error-handler.ts';
+import {
+  errorHandler,
+  notFoundHandler,
+  type ErrorHandlerOptions,
+} from './error-handler.ts';
 
 /** The fields of pino's standard error serializer that these tests read from the log line. */
 interface ErrorLogLine {
@@ -25,6 +30,8 @@ interface BuildAppOptions {
   withCorrelation?: boolean;
   /** Registered after `errorHandler()`, to see what it passes on with `next(err)`. */
   afterErrorHandler?: ErrorRequestHandler;
+  /** Handed to `errorHandler()`, to see which errors it reports (Sentry, in the services). */
+  reportError?: ErrorHandlerOptions['reportError'];
 }
 
 // The issue the `/validation-error` route throws, and that its response must carry unchanged.
@@ -45,6 +52,7 @@ const validationIssue: ValidationIssue = {
 function buildApp({
   withCorrelation = true,
   afterErrorHandler,
+  reportError,
 }: BuildAppOptions = {}) {
   const captured = captureLogger();
   const app = express();
@@ -136,9 +144,16 @@ function buildApp({
     res.set('Retry-After', '42');
     throw new TooManyRequestsError();
   });
+  // Our own 5xx on purpose: what the rate limiter answers when Redis is down and it fails closed.
+  app.get('/unavailable', () => {
+    throw new AppError({
+      status: 503,
+      code: ErrorCode.RATE_LIMIT_UNAVAILABLE,
+    });
+  });
 
   app.use(notFoundHandler());
-  app.use(errorHandler());
+  app.use(errorHandler({ reportError }));
   if (afterErrorHandler) {
     app.use(afterErrorHandler);
   }
@@ -547,6 +562,96 @@ describe('errorHandler', () => {
   // on. (An earlier version spied on `console.error`, which Express's default handler calls.
   // But Express skips that call when NODE_ENV is `test`, so the test passed locally, where Nx
   // loads NODE_ENV=development from `.env`, and failed in CI.)
+  // What goes to Sentry. Only our failures (5xx): a 4xx is the caller's mistake, and reporting it
+  // would bury real bugs under bots trying random URLs, the same rule as Jaeger's tail sampling.
+  describe('error reporting', () => {
+    // The unexpected case Sentry exists for. The original error is passed, not our 500 wrapper,
+    // so its stack trace points at the bug instead of into the error handler. The correlation id
+    // is the one in the response's `X-Request-Id`, which is what a user quotes when they report
+    // the problem.
+    it('reports an unexpected error with the request’s correlation id', async () => {
+      const reportError = vi.fn();
+      const { app } = buildApp({ reportError });
+
+      const response = await request(app).get('/plain-error');
+
+      expect(response.status).toBe(500);
+      expect(reportError).toHaveBeenCalledOnce();
+      expect(reportError).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'secret db detail' }),
+        { correlationId: response.headers['x-request-id'] },
+      );
+    });
+
+    // A rejected promise from an async route reaches the handler like a thrown error, and must be
+    // reported like one.
+    it('reports a rejected promise from an async route', async () => {
+      const reportError = vi.fn();
+      const { app } = buildApp({ reportError });
+
+      await request(app).get('/async-error');
+
+      expect(reportError).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'secret db detail' }),
+        expect.anything(),
+      );
+    });
+
+    // JavaScript can throw anything. The thrown value is reported as it is; Sentry turns a
+    // non-`Error` into a readable message itself.
+    it('reports a thrown value that is not an Error, unchanged', async () => {
+      const reportError = vi.fn();
+      const { app } = buildApp({ reportError });
+
+      await request(app).get('/non-error');
+
+      expect(reportError).toHaveBeenCalledWith('oops', expect.anything());
+    });
+
+    // A deliberate 5xx of ours is still something broken on our side (here: Redis is down), so
+    // it is reported too.
+    it('reports our own 5xx AppError', async () => {
+      const reportError = vi.fn();
+      const { app } = buildApp({ reportError });
+
+      const response = await request(app).get('/unavailable');
+
+      expect(response.status).toBe(503);
+      expect(reportError).toHaveBeenCalledWith(
+        expect.objectContaining({ code: ErrorCode.RATE_LIMIT_UNAVAILABLE }),
+        expect.anything(),
+      );
+    });
+
+    // Every 4xx stays out of Sentry: our own 404, an unknown route, a validation error and a
+    // rate-limit answer.
+    it.each([
+      ['/app-error', 404],
+      ['/no-such-route', 404],
+      ['/validation-error', 400],
+      ['/rate-limited', 429],
+    ])('does not report %s (%i)', async (path, status) => {
+      const reportError = vi.fn();
+      const { app } = buildApp({ reportError });
+
+      const response = await request(app).get(path);
+
+      expect(response.status).toBe(status);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    // Without a reporter (tests, a service without `SENTRY_DSN`), a 500 is answered as before.
+    // Every other test in this file runs that way too; this one says it on purpose.
+    it('answers a 500 as usual without a reporter', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/plain-error');
+
+      expect(response.status).toBe(500);
+      expect(response.body).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+    });
+  });
+
   it('passes the error on when the response has already started', async () => {
     const handedOn: unknown[] = [];
     const { app } = buildApp({
