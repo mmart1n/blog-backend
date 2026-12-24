@@ -214,6 +214,16 @@ Steps 6 and 8 can also be done from a terminal with the AWS command line tool (`
 receive-message` to read, `aws sqs start-message-move-task` to move them back), which is handier
 for hundreds of messages or in a script.
 
+### Diagnostics channel
+
+Node's built-in noticeboard for libraries (`node:diagnostics_channel`). A library posts a message
+on a named channel whenever something happens, for example node-redis on `node-redis:command`:
+"I am sending `GET`", then "the answer came back". Any other code can subscribe to that channel
+and react, here by starting and ending a span. Nobody has to change the library's code to watch
+it, which is the difference from [monkey patching](#monkey-patching), where a tracing tool
+replaces the library's functions with its own wrapped copies. If nobody subscribes, posting costs
+almost nothing.
+
 ### Endpoint
 
 The address clients connect to, host and port: `my-cache.abc123.euc1.cache.amazonaws.com:6379`.

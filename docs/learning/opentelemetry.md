@@ -4,8 +4,9 @@ Interview preparation: the ideas first, then the tools, then how this project us
 checked against the OpenTelemetry specification and JavaScript docs, the W3C Trace Context
 standard and the Jaeger v2 docs. Linked words are explained in the [glossary](glossary.md).
 
-Sections 5 to 8 (how this project uses it, pitfalls, settings, interview questions) are written at
-the end of M4 PR 9, once the code exists, so they describe the real thing.
+Sections 1 to 4 are general. Sections 5 to 8 are about this project: how it uses tracing, the
+pitfalls we hit, the settings we chose, and interview questions. The span names and settings in
+them were checked against a real run of the gateway.
 
 ## 1. What it is, and the problem it solves
 
@@ -552,3 +553,217 @@ The deeper choice is between **a standard** (OpenTelemetry, with any backend) an
 own agent**. The industry moved to the standard: Datadog, New Relic, Grafana, AWS and Google all
 accept OTLP. So the services are instrumented once with OpenTelemetry, and the backend becomes a
 setting.
+
+## 5. How this project uses it
+
+Only the gateway is traced so far; every later service gets the same setup when it is created.
+The decision and its alternatives are in [ADR 0019](../decisions/0019-tracing.md), and the exact
+order of the startup and shutdown steps is in the
+[gateway lifecycle](../lifecycle/gateway.md), step 0.
+
+### The pieces
+
+| File                                                    | What it does                                                                                       |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `compose.yaml`, service `jaeger`                        | Runs Jaeger locally: UI on port 16686, OTLP receiver on port 4318, spans in memory                 |
+| `.env.example`, `OTEL_EXPORTER_OTLP_ENDPOINT`           | Where to send spans. Unset means tracing is off                                                    |
+| `libs/config`, `tracingEnvSchema`                       | Checks that the endpoint is an `http://` or `https://` URL with a host                             |
+| `libs/observability/src/lib/tracing/start-tracing.ts`   | `startTracing`: the loader hook, the SDK, the three instrumentations, the batch processor          |
+| `apps/gateway/src/instrumentation.ts`                   | Reads the config and calls `startTracing` if the endpoint is set. Node loads it with `--import`    |
+| `libs/observability/src/lib/logging/logger.ts`          | The `mixin` adds `traceId` and `spanId` to log lines written inside a span                         |
+| `libs/observability/src/lib/correlation/correlation-middleware.ts` | Puts the correlation id on the request's top span as `blog.correlation_id`              |
+| `apps/gateway/src/main.ts`                              | Closes the SDK last in the shutdown, which sends the spans still waiting                           |
+
+### One request, span by span
+
+This is the trace Jaeger shows for one `GET /api/v1/no-such-route` to the gateway, a path with no
+route, so it ends in our 404 handler:
+
+```
+GET                                  the request itself (HTTP instrumentation): the root span
+├─ middleware - <anonymous>          one span per middleware (Express instrumentation), in the
+├─ middleware - <anonymous>          order app.ts registers them
+├─ middleware - result
+├─ middleware - corsMiddleware
+├─ middleware - <anonymous>
+├─ middleware - <anonymous>          the rate limiter ...
+│  └─ redis-EVALSHA                  ... and the Redis command it sent (Redis instrumentation)
+├─ middleware - jsonParser
+└─ middleware - <anonymous>
+```
+
+A request to a route that exists has two more spans at the end, `router - /` and
+`request handler`, and its root span carries the route's name, for example `GET /api/v1/health`.
+
+What to notice:
+
+- **The root span is called `GET`, without a path,** because no route matched. For a request that
+  reaches a route, the Express instrumentation adds the route to its name: `GET /api/v1/health`.
+  It uses the route pattern, never the real URL: a post page would be `GET /api/v1/posts/:id`, not
+  one name per post id. Jaeger groups spans by name, and a million different names (high
+  [cardinality](glossary.md#cardinality): a large number of different values) would make that grouping useless.
+- **`<anonymous>`** is a middleware written as an arrow function: the instrumentation names each
+  span after the function's name, and an arrow function assigned nowhere has none. The spans are
+  still in the right order, so you can tell them apart by position.
+- **`redis-EVALSHA`** is the rate limiter's Lua script. Its `db.query.text` attribute is just
+  `EVALSHA`: the arguments (the script's hash and the key with the client's IP address) are left
+  out on purpose.
+- **The health probes are missing**, also on purpose: Docker asks `/health/ready` every few
+  seconds, and those traces would bury the real ones.
+
+### From a user's report to the trace
+
+Ana uses the blog and gets an error page. She sends the support address the code shown on it,
+which is our correlation id: the `X-Request-Id` header, also in the error's `instance` field
+(`urn:uuid:0199a8f2-...`). Ben, the developer, has two ways in:
+
+- **Jaeger first:** Search, service `gateway`, Tags `blog.correlation_id=0199a8f2-...`. He sees the
+  waterfall of Ana's exact request, and which step failed or took long.
+- **Logs first:** he searches the logs for `correlationId = 0199a8f2-...` and finds the
+  `request completed` line. It carries a `traceId`; he pastes it into Jaeger's Lookup by Trace ID.
+
+Either way he lands on the same trace and the same log lines. That is why both ids exist and
+each one points at the other (section 2, "Traces and logs together").
+
+### With tracing off
+
+Without `OTEL_EXPORTER_OTLP_ENDPOINT`, `instrumentation.ts` starts nothing. No library is patched,
+and the OTel API calls in our code (`trace.getActiveSpan()`, `getRPCMetadata(...)`) find no SDK
+and do nothing. Log lines have no `traceId`. The unit tests, CI and a developer without Jaeger all
+run this way.
+
+### When the gateway stops
+
+Finished spans wait in the batch processor and go out every 5 s. A deploy stops the gateway with
+`SIGTERM`, usually less than 5 s after its last requests, so those spans are still waiting. The
+shutdown closes the HTTP server first (the last requests finish), then Redis, then the SDK, whose
+`shutdown()` sends everything still waiting. Its send may take 2 s at most, so the whole stop
+stays inside the 10 s deadline. A process killed with `SIGKILL` (or by running out of memory)
+loses those last spans; its log lines are already written.
+
+### How it is tested
+
+| Test                                     | What it proves                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `start-tracing.spec.ts` (unit)           | Spans go to `<endpoint>/v1/traces` as protobuf, and `shutdown()` sends them. A small HTTP server stands in for Jaeger |
+| `correlation-middleware.spec.ts` (unit)  | The correlation id lands on the request span; with no span, nothing breaks                     |
+| `logger.spec.ts` (unit)                  | Log lines inside a span get its ids; outside one, none                                           |
+| `tracing.integration.spec.ts` (gateway)  | The real gateway, started with `--import`, against a real Redis and a real Jaeger: the trace arrives even after an immediate stop, the log line has its trace id, Redis spans have no arguments, probes are not traced, and tracing off works |
+
+The integration test exists because the most important behaviour only appears in the real
+process: without `--import`, nothing is patched, and no unit test would notice.
+
+### What comes later
+
+- **M6, gRPC:** the gRPC instrumentation carries `traceparent` in gRPC metadata, so a request from
+  the gateway to `blog` and `users` is one trace across three services. Prisma's instrumentation
+  adds a span per SQL query.
+- **M10, SQS:** a message is not an HTTP call, so the trace context has to ride along in the
+  message (as message attributes). Then the `worker`'s spans join the trace of the request that
+  caused the event.
+- **Tail sampling,** in its own PR after this one: Jaeger keeps every trace with an error or a slow
+  one, and only some of the rest.
+- **M14, metrics:** request rate, error rate and latency, with Prometheus and Grafana.
+- **Redis without patching, maybe one day.** node-redis 6.4 already announces each command itself
+  on Node's [`diagnostics_channel`](glossary.md#diagnostics-channel) (a built-in way for a library
+  to publish events that other code can subscribe to). An instrumentation that listens there needs no patching and no loader hook.
+  Ours, `instrumentation-redis` 0.75, does not use it yet: it still patches the module.
+
+## 6. Pitfalls we hit
+
+The full list, each with its fix, is in [technologies.md](../technologies.md) under OpenTelemetry.
+These are the ones worth telling in an interview, because each one fails silently:
+
+- **No `--import`, no traces.** The service runs normally and sends nothing. ESM loads every
+  module of `main.ts`'s import tree before running any of them, so the SDK must start from a file
+  Node loads earlier. We need it in three places (`nx serve`, the Dockerfile, the VS Code debug
+  config), and one forgotten place looks like a working service.
+- **Failed sends are silent.** A wrong URL or a stopped Jaeger gives no error and no log line. You
+  check tracing by looking for a trace, never by the absence of errors.
+- **Defaults that send more than you asked for.** The SDK also started metrics and logs exporters
+  and posted to URLs Jaeger doesn't have. And the Redis instrumentation recorded whole commands,
+  keys included, by default. Read what an SDK turns on, not just what you configured.
+- **Timeouts longer than the shutdown.** The default export timeout (30 s) is longer than our 10 s
+  shutdown deadline. With a receiver that doesn't answer, the deadline kills the process first,
+  and the last spans are lost anyway.
+- **Code from older examples.** In version 3.x, `sdk-trace-base` became `sdk-trace`, and
+  `BatchSpanProcessor` takes one options object. Most examples online show the 2.x form, which
+  fails the typecheck and, run anyway, crashes on the first send.
+
+## 7. The settings we chose
+
+| Setting                         | Our value                              | Default                    | Why                                                                                          |
+| ------------------------------- | -------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------- |
+| Where to send                   | `<OTEL_EXPORTER_OTLP_ENDPOINT>/v1/traces`, protobuf over HTTP | read from `OTEL_*` by the SDK | Passed in code, so `libs/config` stays the only place that reads the environment |
+| Service name                    | `gateway`                              | `unknown_service:node`     | The name in Jaeger's service list; with the default, every service would look the same       |
+| Batch: how often, how many      | every 5 s, up to 512 spans per send    | the same                   | The defaults suit us. The queue holds 2048 spans; beyond that, new spans are dropped         |
+| Timeout of one send             | 2 s (exporter and processor)           | 10 s and 30 s              | Stays inside the 10 s shutdown deadline                                                      |
+| Sampling                        | every trace                            | the same                   | Little traffic; tail sampling comes next                                                     |
+| Instrumentations                | HTTP, Express, Redis                   | none                       | Only what we use; the "auto" bundle patches dozens of libraries and adds noise               |
+| Health probes                   | not traced                             | traced                     | They would bury the real requests                                                            |
+| Redis command text              | the command name only                  | the whole command, values masked | Keys hold IP addresses and, from M5, session ids                                      |
+| Redis outside a request         | not traced (`requireParentSpan`)       | traced                     | Startup commands would each be a trace of their own                                          |
+| Metrics and logs exporters      | off                                    | on                         | Jaeger stores traces only; logs go through pino; metrics come in M14                         |
+
+## 8. Interview questions
+
+**What is the difference between a trace and a span?**
+A span is one timed step: a request, a database query, a call to another service. A trace is all
+the spans of one request, across every service, linked by parent ids into a tree. They share one
+trace id.
+
+**How does a trace continue into the next service?**
+Context propagation: the caller adds a `traceparent` header (W3C Trace Context) with the trace id,
+its own span id and the sampling flag. The receiving service's instrumentation reads it and
+creates its spans as children. Over gRPC it travels in metadata; over a queue, in message
+attributes.
+
+**Why must the SDK start before the application code?**
+It works by patching libraries (`http`, `express`, the Redis client) when they are loaded. A
+library loaded before the SDK starts is never patched. In ESM all imports load before any code
+runs, so the SDK goes into its own file, preloaded with `node --import`.
+
+**How do you connect logs and traces?**
+Write the trace id and span id into every log line written inside a span (we do it in pino's
+`mixin`). Then a log line leads to its trace, and a trace's id finds its log lines. We also put
+our own correlation id on the trace as an attribute, because it is the id users see.
+
+**Head sampling or tail sampling?**
+Head sampling decides at the start of a trace, usually by chance ("keep 10%"): cheap, but it
+throws away most of the rare failing requests. Tail sampling decides after the trace is complete
+("keep every error and every slow trace"), so it keeps the interesting ones, but something must
+hold all spans of a trace in memory until it ends. The production catch: with several Collectors
+behind a load balancer, the spans of one trace land on different Collectors, and none of them
+sees the whole trace. You add a first layer that routes by trace id (the Collector's
+load-balancing exporter), so every span of one trace reaches the same Collector.
+
+**What happens to spans when a container stops?**
+They wait in a batch in memory, so a plain exit loses up to a few seconds of them. On `SIGTERM`
+the service must flush them (`sdk.shutdown()`) after the last requests finish and before it
+exits, with a send timeout short enough to fit the shutdown deadline. On `SIGKILL` they are lost.
+
+**What should never be in a span?**
+Secrets and personal data: passwords, tokens, session ids, full SQL with values, request bodies.
+Traces are usually readable by every developer and kept for weeks. Example from this project: the
+Redis instrumentation records the command's keys by default, and our keys hold IP addresses and
+session ids, so we record the command name only.
+
+**Why is the span named `GET /posts/:id` and not `GET /posts/123`?**
+Cardinality. Backends group and count spans by name. One name per route gives a handful of groups
+with useful statistics; one name per URL gives millions of groups with one span each, and can make
+the backend slow or expensive. The real id can go in an attribute if needed.
+
+**Does tracing slow the service down?**
+A little. Creating a span costs microseconds; sending is done in the background in batches, so no
+request waits for the backend. Without an SDK, the API calls do nothing at all. At high traffic,
+sampling limits the cost of sending and storing.
+
+**When do you need a Collector?**
+When you want to change where telemetry goes without redeploying services, send to several
+backends, drop or clean data centrally (health checks, personal data), or do tail sampling. For one
+machine sending to one backend, like here, the services can send straight to Jaeger.
+
+**Why OpenTelemetry and not a vendor's agent?**
+It is the standard every major backend accepts, so the code is instrumented once and the backend
+is a setting. A vendor's agent is quicker to start with, but switching vendors means changing
+every service.
