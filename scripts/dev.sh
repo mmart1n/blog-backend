@@ -24,7 +24,7 @@ status=0
 nx run-many -t serve --outputStyle=stream || status=$?
 
 printf '\n%s\n%s\n' \
-  'Services stopped. Postgres, Redis, Floci and the proxy are still running.' \
+  'Services stopped. Postgres, Redis, Floci, Jaeger and the proxy are still running.' \
   'Done for the day? Run: npm run infra:down' >&2
 
 exit "$status"

@@ -4,9 +4,21 @@ What the gateway does from start to exit, in the order it happens. It describes 
 only, not how it got there. Where a step's code lives is in brackets; the reasons are kept short,
 and the comments in that code explain the rest.
 
-Entry point: [`apps/gateway/src/main.ts`](../../apps/gateway/src/main.ts). Steps 1 to 11 run once,
-at startup. Step 9 also describes what each request goes through, in order. Step 6.2 runs when the
-gateway is told to stop.
+Entry point: [`apps/gateway/src/main.ts`](../../apps/gateway/src/main.ts), preceded by
+[`apps/gateway/src/instrumentation.ts`](../../apps/gateway/src/instrumentation.ts), which Node
+loads first. Steps 0 to 11 run once, at startup. Step 9 also describes what each request goes
+through, in order. Step 6.2 runs when the gateway is told to stop.
+
+## 0. Start tracing (`apps/gateway/src/instrumentation.ts`, `libs/observability`, `tracing/start-tracing.ts`)
+
+| #   | What                                                                                                    | Why                                                                                              |
+| --- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 0.1 | Node loads `instrumentation.ts` with `--import`, before `main.ts`: in `nx serve`, the Dockerfile's `CMD` and `.vscode/launch.json` | The SDK can only patch modules loaded after it starts, and every `import` of `main.ts` loads before its first line runs |
+| 0.2 | It reads the config (1). Without `OTEL_EXPORTER_OTLP_ENDPOINT`, nothing else in this step happens       | Tracing is optional: no SDK, nothing patched, OTel calls elsewhere do nothing                   |
+| 0.3 | Registers the ESM loader hook (`import-in-the-middle`)                                                  | Without it, `import express` is never patched: no Express spans, and no route name on the request span |
+| 0.4 | Starts the SDK with three instrumentations: HTTP (skips `/health/*`), Express, Redis (command names only, and only inside a request) | Probes would bury the real traces; Redis keys hold IP addresses and, from M5, session ids |
+| 0.5 | Finished spans wait in memory and go to `<endpoint>/v1/traces` (OTLP, protobuf) every 5 s; one send may take 2 s at most | A request never waits for Jaeger; the 2 s keeps the final send inside the shutdown deadline (6.2.3) |
+| 0.6 | Exports the SDK as `tracing`; `main.ts` imports it and closes it last in the shutdown (6.2.7)           | The spans of the last requests are sent before the process exits                                |
 
 ## 1. Read the config (`libs/config`, `apps/gateway/src/config.ts`)
 
@@ -31,6 +43,7 @@ Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOW
 | 2.2 | Every line has `service` and `hostname`, but not `pid`                                   | `pid` is always 1 in a container; `hostname` tells two replicas apart                       |
 | 2.3 | ISO timestamps                                                                           | Readable                                                                                    |
 | 2.4 | `correlationId` added to every line (read from AsyncLocalStorage, set in 9.4)            | All the lines of one request can be found with one search, even from deep inside a service |
+| 2.4.1 | With tracing on (0), `traceId` and `spanId` added to every line written inside a span; a new object on every line | A log line leads to its trace in Jaeger. pino writes the line's own fields into the returned object, so a shared one would carry them into the next line |
 | 2.5 | Secret redaction, layer 1: a scrubber hides secret field names (`password`, `token`, ...) at any depth and in any case | `redact` matches exact paths only, so it would miss nested fields                          |
 | 2.6 | Secret redaction, layer 2: pino `redact` paths for the cookie, authorization and CSRF headers, and for child logger fields | The scrubber cannot see these                                                               |
 | 2.7 | Where lines go: a test's own stream; `pino-pretty` when `NODE_ENV=development`; JSON on stdout in production | Readable locally; the log system needs JSON; containers log to stdout, never to files      |
@@ -87,7 +100,7 @@ balancer stops sending new requests.
 | 6.2.4 | Waits for the drain delay (0 by default)                                                             | Behind a load balancer, it keeps serving until the balancer has noticed the 503. Our nginx checks no readiness, so 0 |
 | 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 8.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
 | 6.2.6 | Closes idle connections every 100ms while the server is closing                                     | A connection that becomes idle after `close()` would otherwise stay open for 65s (5.1) and hit the deadline |
-| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`                              | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them |
+| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`; then, with tracing on, the SDK, with `shutdown()` | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them. The SDK goes last, because it sends the spans of everything before it, the Redis commands included |
 | 6.2.8 | One failure is logged, and the remaining resources are still closed                                  | One broken resource does not leave the others open                                                    |
 | 6.2.9 | Exits 0, or 1 if anything failed to close; only one exit happens                                    | The deadline and the normal path cannot both exit                                                     |
 
@@ -116,7 +129,7 @@ Middleware runs in the order it is registered. This is also the path every reque
 | 9.1  | `express()`                                                                                                           |                                                                                                         |
 | 9.2  | `trust proxy` = `TRUST_PROXY_HOPS` (1 behind nginx, 0 by default), never `true`                                       | `req.ip` is then the real client. With `true`, a client could choose its own IP in `X-Forwarded-For` and dodge rate limits |
 | 9.3  | `helmet` with its defaults, but HSTS turned off (each header in [9.3 in detail](#93-in-detail-helmet-headers))       | The browser remembers HSTS per host name, whatever the port, so one visit to `https://localhost` would break plain-HTTP `localhost` projects for a year. In production the edge proxy sets HSTS |
-| 9.4  | Correlation middleware: a new UUIDv7 for every request, sent back as `X-Request-Id`; the rest of the request runs in its AsyncLocalStorage context | One id per request on every log line (2.4). A client's own `X-Request-Id` is ignored: it could carry line breaks into the logs (log injection) |
+| 9.4  | Correlation middleware: a new UUIDv7 for every request, sent back as `X-Request-Id`; with tracing on, also set on the request's top span as `blog.correlation_id`; the rest of the request runs in its AsyncLocalStorage context | One id per request on every log line (2.4). The `X-Request-Id` a user quotes finds the trace in Jaeger (Tags `blog.correlation_id=<id>`). A client's own `X-Request-Id` is ignored: it could carry line breaks into the logs (log injection) |
 | 9.5  | Request logger (pino-http, using the logger from 2): one line per request when the response is sent, `req.id` = correlation id | A record of every request without any route logging it                                                  |
 | 9.5.1 | Level from the result: `error` for 5xx or a failure, `warn` for 4xx, `info` otherwise                               | Problems stand out; alerts can trigger on `error`                                                       |
 | 9.5.2 | Skips `/health/*` (probes); `/api/v1/health` is still logged                                                        | Probes run every few seconds and would bury the real requests                                           |
@@ -288,3 +301,4 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | The healthcheck calls `/health/ready` with Node's `fetch`                       | The distroless image has no shell, curl or wget                              |
 | `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (8.2) |
 | `stop_grace_period: 15s`                                                        | Longer than the 10s shutdown deadline (6.2.3)                                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318`                               | Tracing on (0), sending to the `jaeger` container by its service name, for the same reason as `REDIS_URL` |
