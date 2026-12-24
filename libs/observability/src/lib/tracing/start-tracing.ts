@@ -26,6 +26,27 @@ export interface TracingOptions {
 }
 
 /**
+ * The URL without its trailing slashes: `http://localhost:4318//` -> `http://localhost:4318`.
+ *
+ * A loop, not `url.replace(/\/+$/, '')`. That regex looks harmless but takes quadratic time: on
+ * `http://x////...////a` it tries each `/` as a start, walks over all the slashes after it, then
+ * fails at the `a`. Twice the slashes, four times the work: 40,000 slashes took over half a
+ * second, during which Node's single thread serves nothing else. On text an attacker controls,
+ * that is a denial of service (ReDoS, regular-expression denial of service). Here the URL comes
+ * from our own config, but a loop is just as short, cannot be slow, and gives CodeQL (which
+ * flagged the regex) nothing to warn about.
+ */
+function withoutTrailingSlashes(url: string): string {
+  // Walks back from the end over the slashes, then cuts once. Each character is looked at once at
+  // most, so the time grows only in step with the length.
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') {
+    end--;
+  }
+  return url.slice(0, end);
+}
+
+/**
  * Starts OpenTelemetry tracing for one service (docs/learning/opentelemetry.md). Call it from the
  * file that Node loads with `--import`, before the app's own code: the patching only works for
  * modules loaded after this runs. Returns the SDK, so the service can flush the last spans on
@@ -63,7 +84,7 @@ export function startTracing({
         // field numbers instead of field names) over HTTP, the OTel default. The `-http` exporter
         // would send the same spans as JSON text, bigger but readable with curl.
         exporter: new OTLPTraceExporter({
-          url: `${endpoint.replace(/\/+$/, '')}/v1/traces`,
+          url: `${withoutTrailingSlashes(endpoint)}/v1/traces`,
           // The exporter's own limit for one send, its retries included (default 10 s). With it,
           // the exporter itself gives up: a refused connection ends in under 1 s, and no retries
           // go on after the processor below has stopped waiting.
