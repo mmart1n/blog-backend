@@ -12,20 +12,34 @@ import { z } from 'zod';
  * Later PRs add their own codes (`VALIDATION_FAILED`, `AUTH_SESSION_INVALIDATED`, ...).
  */
 export const errorCodeSchema = z.enum([
-  // No route matches the method and path (an unknown URL, or a typo in it).
+  // 404: no route matches the method and path (an unknown URL, or a typo in it).
   'ROUTE_NOT_FOUND',
-  // Anything unexpected on our side. The client never learns what went wrong (that could leak
+  // 500: anything unexpected on our side. The client never learns what went wrong (that could leak
   // internals); the real error is in the log, findable by the problem's `instance`.
   'INTERNAL_ERROR',
-  // A body, query or path value broke its schema: missing, wrong type, out of range, or a field
-  // the endpoint does not accept. The problem's `errors` list says which field and why.
+  // 400: a body, query or path value broke its schema: missing, wrong type, out of range, or a
+  // field the endpoint does not accept. The problem's `errors` list says which field and why.
   'VALIDATION_FAILED',
-  // The body claims to be JSON but cannot be parsed (a missing quote, a trailing comma).
+  // 400: the body claims to be JSON but cannot be parsed (a missing quote, a trailing comma).
   'MALFORMED_JSON',
-  // The body is over the size limit. Rejected before it is read into memory in full.
+  // 413: the body is over the size limit. Rejected before it is read into memory in full.
   'PAYLOAD_TOO_LARGE',
-  // A write (POST, PUT, PATCH, DELETE) came without an `Origin` on the allowlist: the CSRF defence.
-  // Our own FE never gets it; a forged request from another site always does.
+  // 415: the body is compressed in a way we do not accept (`Content-Encoding` other than `gzip`,
+  // `deflate`, `br` or `identity`). Send it uncompressed or with one of those.
+  'UNSUPPORTED_CONTENT_ENCODING',
+  // 415: the `charset` in `Content-Type` is one we cannot decode, such as `charset=bogus`.
+  // Send the body as UTF-8 (or leave the charset out, which means UTF-8 for JSON).
+  'UNSUPPORTED_CHARSET',
+  // 400 (or another 4xx, if the parser chose one): any other body the parser refuses: cut off
+  // halfway (connection dropped), a length that does not match `Content-Length`, a corrupt gzip
+  // body. The client's mistake, not ours, so it is never a 500. The request can be sent again,
+  // correctly this time.
+  'BAD_REQUEST',
+  // 400: a value in the URL path has a broken `%` escape, such as `/posts/%E0%A4%A`, so it cannot
+  // be decoded. Encode path values with `encodeURIComponent` and send the request again.
+  'MALFORMED_URL',
+  // 403: a write (POST, PUT, PATCH, DELETE) came without an `Origin` on the allowlist: the CSRF
+  // defence. Our own FE never gets it; a forged request from another site always does.
   'ORIGIN_NOT_ALLOWED',
   // 429: too many requests in the limit's time window. The FE waits for `Retry-After` seconds;
   // the same request works again after that.

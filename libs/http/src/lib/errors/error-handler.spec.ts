@@ -106,6 +106,30 @@ function buildApp({
       type: 'constructor',
     });
   });
+  // A server-side error built the way `http-errors` builds one (body-parser's `stream.not.readable`
+  // looks like this): a 5xx `status` and `expose: false`. Hand-made rather than taken from the
+  // `http-errors` package, which is only a dependency of body-parser, not of ours.
+  app.get('/server-http-error', () => {
+    throw Object.assign(new Error('stream is not readable'), {
+      status: 500,
+      expose: false,
+    });
+  });
+  // An error from some other library that carries `status: 400` for its own reasons, such as the
+  // answer it got from another server, but no `expose`: nobody said it is the client's fault.
+  app.get('/status-only-error', () => {
+    throw Object.assign(new Error('upstream said 400'), { status: 400 });
+  });
+  // A route with a parameter, so Express's router decodes `:id` before the handler runs. A broken
+  // `%` escape in it fails inside the router, and this handler is never reached.
+  app.get('/params/:id', (req, res) => {
+    res.json({ id: req.params.id });
+  });
+  // A `URIError` from our own code (decoding something ourselves), without the router's
+  // `status: 400`. A bug on our side, so it must stay a 500.
+  app.get('/own-uri-error', () => {
+    decodeURIComponent('%E0%A4%A');
+  });
   // Does what the rate-limit library does over the limit: sets `Retry-After` on the response
   // first, then hands an error to the error handler.
   app.get('/rate-limited', (_req, res) => {
@@ -378,6 +402,110 @@ describe('errorHandler', () => {
       const { app } = buildApp();
 
       const response = await request(app).get('/typed-error');
+
+      expect(response.status).toBe(500);
+      expect(response.body.code).toBe(ErrorCode.INTERNAL_ERROR);
+    });
+
+    // A header the client chose makes the parser refuse the body before reading it. Each is the
+    // client's mistake with its own code; before, both ended as a 500, which a client could
+    // repeat in a loop to flood the logs (and, with error reporting, use up the Sentry quota).
+    it.each([
+      {
+        name: 'a Content-Encoding the parser cannot undo',
+        headers: { 'Content-Encoding': 'bogus' },
+        code: ErrorCode.UNSUPPORTED_CONTENT_ENCODING,
+      },
+      {
+        name: 'a charset the parser cannot decode',
+        headers: { 'Content-Type': 'application/json; charset=bogus' },
+        code: ErrorCode.UNSUPPORTED_CHARSET,
+      },
+    ])('answers $name with 415 $code', async ({ headers, code }) => {
+      const { app } = buildApp();
+
+      const response = await request(app)
+        .post('/json')
+        .set('Content-Type', 'application/json')
+        .set(headers)
+        .send('{"a": 1}');
+
+      expect(response.status).toBe(415);
+      expect(response.type).toBe(PROBLEM_CONTENT_TYPE);
+      expect(response.body.code).toBe(code);
+    });
+
+    // The fallback: a client error that is in no table. A body that says it is gzip but is not
+    // fails inside zlib, and the parser passes zlib's error on as a 400 with no `type` at all, so
+    // only the `status` and `expose` check can recognize it. zlib's message (`incorrect header
+    // check`) is about our internals, so it must not reach the client.
+    it('answers a gzip body that does not unpack with 400 BAD_REQUEST', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app)
+        .post('/json')
+        .set('Content-Type', 'application/json')
+        .set('Content-Encoding', 'gzip')
+        .send('{"a": 1}');
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe(ErrorCode.BAD_REQUEST);
+      expect(response.body).not.toHaveProperty('detail');
+      expect(response.text).not.toContain('header check');
+    });
+
+    // The other side of the fallback: it must never turn our own failure into the client's.
+    // - A 5xx built by `http-errors` has `expose: false`, so it stays a 500 (and is reported).
+    // - A `status: 400` alone is not enough: without `expose: true`, nobody said the client
+    //   caused it, so we treat it as unexpected. Otherwise any library's error with a `status`
+    //   field would hide a real problem behind a 400.
+    it.each([
+      { name: 'a 5xx with expose: false', path: '/server-http-error' },
+      { name: 'a status: 400 without expose', path: '/status-only-error' },
+    ])('answers $name as a 500', async ({ path }) => {
+      const { app } = buildApp();
+
+      const response = await request(app).get(path);
+
+      expect(response.status).toBe(500);
+      expect(response.body.code).toBe(ErrorCode.INTERNAL_ERROR);
+    });
+  });
+
+  // Express's router decodes route parameters before any handler runs. A visitor can type a
+  // broken escape into any URL, so it must be their 400, never our 500.
+  describe('router errors', () => {
+    // `%E0%A4%A` is a cut-off escape: `%A` is missing its second digit. It is also the marker for
+    // the leak check: the router's message quotes it (`Failed to decode param '%E0%A4%A'`).
+    it('answers a path value that cannot be decoded with 400 MALFORMED_URL', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/params/%E0%A4%A');
+
+      expect(response.status).toBe(400);
+      expect(response.type).toBe(PROBLEM_CONTENT_TYPE);
+      expect(response.body.code).toBe(ErrorCode.MALFORMED_URL);
+      expect(response.body).not.toHaveProperty('detail');
+      expect(response.text).not.toContain('%E0%A4%A');
+    });
+
+    // The other side: a correct escape is decoded and reaches the route. Proves the check only
+    // catches broken values, not every `%` in a URL.
+    it('decodes a correct escape and lets it through', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/params/caf%C3%A9');
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ id: 'café' });
+    });
+
+    // Only the router's error, recognized by its `status: 400`, is the client's. The same
+    // `URIError` from our own code has no status: a bug on our side, so a 500.
+    it('answers a URIError from our own code as a 500', async () => {
+      const { app } = buildApp();
+
+      const response = await request(app).get('/own-uri-error');
 
       expect(response.status).toBe(500);
       expect(response.body.code).toBe(ErrorCode.INTERNAL_ERROR);

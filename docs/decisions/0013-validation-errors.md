@@ -13,7 +13,9 @@ ADR 0006 requires every request body, query and path parameter to be parsed with
   - `detail` is zod's own message in the request's language, from zod's built-in locales, passed per parse.
 - **Every problem in one answer:** all parts are checked before answering, and an unknown-fields issue is split into one entry per field, so a form can show every message at once.
 - **Validation is a function, `parseRequest`, called by the controller:** it returns the parsed values with their exact types. Not a middleware, because Express 5 makes `req.query` read-only and a middleware loses the types.
-- **Body parser failures get their own codes:** `MALFORMED_JSON` (400) and `PAYLOAD_TOO_LARGE` (413), with no `detail`, because the parser's message quotes the client's input.
+- **Body parser failures get their own codes:** `MALFORMED_JSON` (400), `PAYLOAD_TOO_LARGE` (413), `UNSUPPORTED_CONTENT_ENCODING` and `UNSUPPORTED_CHARSET` (415), with no `detail`, because the parser's message quotes the client's input or names internals.
+- **Every other client error from the parser gets `BAD_REQUEST`, at the parser's own 4xx status:** a body cut off halfway, a wrong `Content-Length`, a gzip body that does not unpack. They are recognized by `status` 400 to 499 together with `expose: true`, the mark the `http-errors` package (used by the parser) puts on client errors, not by a list of `type`s: a corrupt gzip body arrives with no `type` at all. Without this, each would be a 500, and a client could produce 500s (and Sentry reports, once error reporting lands in #109) at will with one header.
+- **A path value the router cannot decode gets `MALFORMED_URL` (400):** Express's router decodes each route parameter and, on a broken `%` escape, throws a `URIError` with `status: 400` but no `expose`. The fallback above refuses it on purpose, so this one case is named: a `URIError` **and** `status: 400`. Our own `URIError`s (no `status`) stay 500s, because they are bugs.
 
 ## Consequences
 - Every schema must be a `z.strictObject` and coerce query and path numbers. `parseRequest` cannot check this; review does.
@@ -24,4 +26,6 @@ ADR 0006 requires every request body, query and path parameter to be parsed with
 - **An `errors` object keyed by field name** (`{ "title": ["too short"] }`): simple, but ambiguous for nested fields, array items and the same name in query and body.
 - **One error per response (the first problem only):** the client fixes its input one round trip at a time.
 - **Our own translated messages per zod code:** more control over wording, but dozens of strings to maintain per language, which zod already ships.
+- **One code per parser `type`, and nothing else:** precise, but misses errors without a `type` (corrupt gzip) and any type a new parser version adds, and those would fall back to 500.
+- **Trusting any `status` field below 500:** catches more, but any library's error that carries a `status` for its own reasons (say, the answer of another server) would turn a failure on our side into the client's 400 and hide it.
 - **A validation middleware:** the usual Express 4 pattern, broken by the read-only `req.query` in Express 5, and it loses the types.
