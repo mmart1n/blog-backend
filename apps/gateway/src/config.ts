@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   baseEnvSchema,
   defineConfig,
+  errorReportingEnvSchema,
   httpServerEnvSchema,
   originListSchema,
   originSchema,
@@ -14,6 +15,7 @@ export const gatewayEnvSchema = baseEnvSchema
   // Sessions, rate limits and the response cache live in Redis.
   .extend(redisEnvSchema.shape)
   .extend(tracingEnvSchema.shape)
+  .extend(errorReportingEnvSchema.shape)
   .extend({
     // The address the site is served from, as the browser sends it in `Origin`
     // (`https://localhost` locally). Writes from it are allowed. No default on purpose: a wrong

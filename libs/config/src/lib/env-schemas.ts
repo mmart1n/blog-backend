@@ -106,3 +106,38 @@ export const tracingEnvSchema = z.object({
     // is refused, because an empty value is more likely a mistake than a way to turn tracing off.
     .optional(),
 });
+
+/**
+ * Where a service reports unexpected errors: Sentry (ADR 0021). Optional on purpose, like tracing:
+ * unset means nothing is sent, so unit tests, CI and a developer without a Sentry account run the
+ * plain service.
+ */
+export const errorReportingEnvSchema = z.object({
+  // The DSN ("data source name") is the address of one Sentry project, with a key in it:
+  // https://<key>@o<org>.ingest.de.sentry.io/<project>. The key only allows sending errors to
+  // that project, not reading them, but anyone who has it can fill the project's monthly quota
+  // with junk. So the real one lives in `.env` only, never in the repo.
+  SENTRY_DSN: z
+    .url({
+      // `https` only: Sentry accepts errors over HTTPS only, and the key must not travel in
+      // clear text.
+      protocol: /^https$/,
+      // A real host name is required, so `https://` with no host is refused.
+      hostname: z.regexes.hostname,
+      // The rule and an example of the shape, so a pasted wrong URL gives a startup error that
+      // says how to fix it. Never the value itself: the DSN holds the key, and config errors end
+      // up in the logs.
+      error:
+        'must be an https:// URL with a host, such as https://<key>@o<org>.ingest.de.sentry.io/<project>',
+    })
+    // Not set: `undefined`, and nothing is reported. Set but empty (`SENTRY_DSN=`) is refused,
+    // as for tracing: an empty value usually means a deploy step that should have filled it in
+    // failed, and silently running without error reporting is the worst outcome, because nobody
+    // notices that errors stopped arriving. (Compose passes it with `SENTRY_DSN:` and no value,
+    // which leaves it unset rather than empty when `.env` has none.)
+    .optional(),
+  // Shown on every error in Sentry, so local experiments can be filtered out of prod's errors.
+  // Only our three environments: a typo such as `prd` stops the service at startup, instead of
+  // quietly creating a fourth environment in Sentry that no filter or alert covers.
+  SENTRY_ENVIRONMENT: z.enum(['local', 'dev', 'prod']).default('local'),
+});

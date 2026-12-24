@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createShutdown, setServerTimeouts, type Resource } from '@blog/http';
 import { connectWithin, createRedisClient } from '@blog/redis';
 import { createLogger, registerCrashHandlers } from '@blog/observability';
+import { startErrorReporting } from '@blog/observability/error-reporting';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createRedisStore } from './rate-limit/rate-limiter.ts';
@@ -23,12 +24,25 @@ const logger = createLogger({
   pretty: config.NODE_ENV === 'development',
 });
 
-// As early as possible, so errors in the startup code below are caught too. Only the logger has to
-// exist first.
+// Sends unexpected errors (5xx answers and crashes) to Sentry, ADR 0021. Only with a
+// `SENTRY_DSN`: without one (tests, CI, a fresh clone) Sentry is never started and nothing leaves
+// the machine. Created before `registerCrashHandlers`, so a crash in the startup code below is
+// reported too; only the logger is needed first, so Sentry's own setup cannot crash unlogged.
+const errorReporter = config.SENTRY_DSN
+  ? startErrorReporting({
+      dsn: config.SENTRY_DSN,
+      environment: config.SENTRY_ENVIRONMENT,
+      serviceName: 'gateway',
+    })
+  : undefined;
+
+// As early as possible, so errors in the startup code below are caught too. Only the logger (and,
+// to report crashes, the error reporter) has to exist first.
 registerCrashHandlers({
   logger,
   events: process,
   exitFn: process.exit,
+  errorReporter,
 });
 
 // One Redis client for the whole service, shared by every request (Redis answers commands one
@@ -57,6 +71,27 @@ setServerTimeouts(server);
 const shutdownResources: Resource[] = [
   { name: 'redis', closeFn: () => redis.close() },
 ];
+
+// - Error reporting third. Like spans, error reports wait in a queue and are sent in the
+//   background, so without this an error from one of the last requests would be lost on a stop.
+//   After the server and Redis, so every request has ended and its error is already queued.
+//   Sentry and tracing do not depend on each other, so their order is free; in the worst case
+//   the two add about 4 s to a stop, well within the 10 s Docker waits before it kills it.
+if (errorReporter) {
+  shutdownResources.push({
+    name: 'error-reporting',
+    closeFn: async () => {
+      // `close` answers `false` when not everything went out within 2 s (Sentry down). It never
+      // fails, and `createShutdown` ignores what `closeFn` returns, so a plain `false` would lose
+      // the reports silently. The throw makes it fail, like `sdk.shutdown()` does when Jaeger is
+      // down: `createShutdown` then logs `failed to close resource` and exits with 1.
+      const allSent = await errorReporter.close(2_000);
+      if (!allSent) {
+        throw new Error('not every error report was sent in time');
+      }
+    },
+  });
+}
 
 // - Tracing last. Spans wait in memory and are sent in batches every few seconds, so without this
 //   the spans of the last requests would be lost on every stop. Last, because by then every
@@ -119,6 +154,13 @@ const app = createApp({
   // own store, under its own key prefix (`rl:default:...`).
   rateLimitStore: (name) => createRedisStore(redis, name),
   rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
+  // Every 5xx goes to Sentry, with the request's correlation id. Without a DSN, nothing is passed
+  // and errors are only logged. An arrow function, not `errorReporter.report` on its own: today
+  // `report` uses no `this`, so both would work, but if it ever did (say, a class method), the
+  // bare method would be called without its object and break, the trap `sdk.shutdown` has above.
+  reportError: errorReporter
+    ? (error, context) => errorReporter.report(error, context)
+    : undefined,
 });
 
 // An Express app is a function that takes a request and a response, which is exactly what the

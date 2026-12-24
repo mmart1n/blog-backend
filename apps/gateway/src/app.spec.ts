@@ -1,5 +1,7 @@
-import { MemoryStore } from 'express-rate-limit';
+import { MemoryStore, type Store } from 'express-rate-limit';
 import request from 'supertest';
+import { ErrorCode } from '@blog/contracts';
+import { ServiceUnavailableError } from '@blog/http';
 import { createLogger } from '@blog/observability';
 import {
   captureLogger,
@@ -143,6 +145,49 @@ describe('gateway errors', () => {
     const res = await request(buildApp()).get('/api/v1/no-such-route');
 
     expect(res.body.instance).toBe(`urn:uuid:${res.headers['x-request-id']}`);
+  });
+});
+
+// The library tests (libs/http) check which errors are reported. These prove the gateway passes
+// its `reportError` on to the error handler: without that line in `app.ts`, every test of the
+// library would still pass, and no error would ever reach Sentry.
+describe('gateway error reporting', () => {
+  // The gateway has no route that fails yet, so the 5xx comes from the one place that can make
+  // one: the rate limiter's store. A store that fails with our own 503 is passed on unchanged
+  // (the limiter lets our `AppError`s through), so it travels the real path into the error
+  // handler, with no mock of the handler itself.
+  function failingStore(): Store {
+    return {
+      increment: () =>
+        Promise.reject(
+          new ServiceUnavailableError(ErrorCode.RATE_LIMIT_UNAVAILABLE),
+        ),
+      decrement: () => Promise.resolve(),
+      resetKey: () => Promise.resolve(),
+    };
+  }
+
+  it("reports a 5xx with the request's correlation id", async () => {
+    const reportError = vi.fn();
+    const app = buildApp({ reportError, rateLimitStore: failingStore });
+
+    const res = await request(app).get('/api/v1/health');
+
+    expect(res.status).toBe(503);
+    // The same id the client got in `X-Request-Id`, so a user quoting it finds this report.
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: ErrorCode.RATE_LIMIT_UNAVAILABLE }),
+      { correlationId: res.headers['x-request-id'] },
+    );
+  });
+
+  // A 404 is the client's mistake, not a bug: reporting it would fill Sentry with typos.
+  it('does not report a 404', async () => {
+    const reportError = vi.fn();
+
+    await request(buildApp({ reportError })).get('/api/v1/no-such-route');
+
+    expect(reportError).not.toHaveBeenCalled();
   });
 });
 

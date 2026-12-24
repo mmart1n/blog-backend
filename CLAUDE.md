@@ -14,7 +14,7 @@ The goal is to show each production technology once, with the bare minimum of fe
 - The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
-TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
+TypeScript, Express, Nx, npm, Vitest, pino (logs), OpenTelemetry + Jaeger (traces), Sentry (errors, hosted free plan), Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
 
 ## Architecture
 Services (Express), each in `apps/<name>` (ADR 0005):
@@ -84,7 +84,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
 - Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
 - Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.
-- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors. Its `main.ts` calls `registerCrashHandlers` (`libs/observability`) right after creating the logger, then `setServerTimeouts` and `createShutdown` (`libs/http`), with everything it must close in `resources` (ADR 0016, `docs/node-runtime.md`).
+- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors. Its `main.ts` starts error reporting right after creating the logger (`startErrorReporting` from `@blog/observability/error-reporting`, only when `SENTRY_DSN` is set), then calls `registerCrashHandlers` (`libs/observability`) with that reporter, then `setServerTimeouts` and `createShutdown` (`libs/http`), with everything it must close in `resources`, the reporter included. The app's `errorHandler` gets the reporter's `report` as `reportError`, so every 5xx is reported (ADR 0016, ADR 0021, `docs/node-runtime.md`).
 - Comment generously: the owner is learning from this code. Explain why the code does what it does, name the pattern or attack it handles (for example "transactional outbox", "login CSRF"), and note what would go wrong without it. Don't narrate what each line obviously does. Tests also say in a comment what behaviour they protect.
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 
@@ -95,6 +95,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
 - See traces: Jaeger UI at http://localhost:16686 (started by `infra:up`). Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`.env.example` sets it). Find one request with Search, Tags `blog.correlation_id=<its X-Request-Id>` (ADR 0019). A trace appears 1 to 6 s after the request. Jaeger keeps every 5xx, every trace over 500 ms and `TRACE_SAMPLE_PERCENT` of the rest: 100 with `npm run dev`, 10 with `npm run stack` (tail sampling, `docker/jaeger/config.yaml`, ADR 0020). After editing that file: `docker compose restart jaeger`
+- See errors: Sentry (sentry.io, EU region, the owner's account), on only when `SENTRY_DSN` is set in `.env` (from the Sentry project's Client Keys; never commit it). Every 5xx and every crash is reported, never a 4xx; find one request's error by the tag `correlationId=<its X-Request-Id>` (ADR 0021). Tests and CI run without a DSN
 - Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
 - Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`, `observability`). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)

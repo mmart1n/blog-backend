@@ -113,4 +113,9 @@ EXPOSE 3000
 # `--import` loads instrumentation.js before main.js, so tracing patches Express and Redis before
 # the app loads them; tracing stays off unless OTEL_EXPORTER_OTLP_ENDPOINT is set. The `./` is
 # needed: without it Node would look for a package named `apps` in node_modules.
-CMD ["--import", "./apps/gateway/dist/instrumentation.js", "apps/gateway/dist/main.js"]
+# `--enable-source-maps` makes Node read the `.js.map` files `tsc` writes next to each `.js`
+# (`sourceMap` in tsconfig.base.json) and rewrite every stack trace to the `.ts` file and line:
+# `src/config.ts:42` instead of `dist/config.js:37`. Sentry reads that stack, so its frames point
+# at the code we actually wrote too, with no upload of the maps. Without the flag the maps are
+# ignored. The maps hold no source code (no `inlineSources`), only file names and positions.
+CMD ["--enable-source-maps", "--import", "./apps/gateway/dist/instrumentation.js", "apps/gateway/dist/main.js"]

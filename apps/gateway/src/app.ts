@@ -11,6 +11,7 @@ import {
   errorHandler,
   notFoundHandler,
   requireAllowedOrigin,
+  type ErrorHandlerOptions,
 } from '@blog/http';
 import { probeRoutes, publicHealthRoutes } from './health/health.routes.ts';
 import type { ReadinessCheck } from './health/health.service.ts';
@@ -66,6 +67,11 @@ export interface AppOptions {
    * an empty list means no other site may.
    */
   corsOrigins: readonly string[];
+  /**
+   * Called for every unexpected error (a 5xx answer), to send it to Sentry. Leave it out (no
+   * `SENTRY_DSN`, and in tests) and errors are only logged.
+   */
+  reportError?: ErrorHandlerOptions['reportError'];
   /**
    * What `/health/ready` and `/api/v1/health` test before answering "ok" (see
    * `health.service.ts`). Optional: with none, the app counts as ready, which is right while the
@@ -199,11 +205,13 @@ export function createApp(options: AppOptions): Express {
   // These two always come last, after every route:
   // 1. A request that reaches `notFoundHandler()` matched no route above, so it is a 404. Placed
   //    before a route, it would answer 404 before that route ever got a chance.
+  app.use(notFoundHandler());
   // 2. `errorHandler()` turns every error from above (a thrown error, `next(err)`, a rejected
   //    async route, the 404) into a problem+json response. Express only sends an error to error
   //    handlers registered after the place it happened, so this one must be the very last.
-  app.use(notFoundHandler());
-  app.use(errorHandler());
+  //    It also hands every 5xx to `reportError` (Sentry), the one place that sees them all;
+  //    4xx answers are the client's mistake, not a bug, so they are never reported.
+  app.use(errorHandler({ reportError: options.reportError }));
 
   return app;
 }

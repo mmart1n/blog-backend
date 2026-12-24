@@ -102,4 +102,16 @@ describe('loadConfig', () => {
       OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
     });
   });
+
+  // The same for error reporting. Without `errorReportingEnvSchema` in the gateway's schema, zod
+  // would drop both values: no errors would reach Sentry, and nothing would say why. `dev` and not
+  // the default `local`, so the test proves the value was read, not defaulted.
+  it('reads SENTRY_DSN and SENTRY_ENVIRONMENT when set', () => {
+    vi.stubEnv('SENTRY_DSN', 'https://abc@o1.ingest.de.sentry.io/2');
+    vi.stubEnv('SENTRY_ENVIRONMENT', 'dev');
+    expect(loadConfig()).toMatchObject({
+      SENTRY_DSN: 'https://abc@o1.ingest.de.sentry.io/2',
+      SENTRY_ENVIRONMENT: 'dev',
+    });
+  });
 });

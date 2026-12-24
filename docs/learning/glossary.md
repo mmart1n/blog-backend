@@ -55,6 +55,12 @@ server time to recover instead of hammering it.
 A copy of the data saved somewhere else (for ElastiCache: in S3), so it can be restored after a
 disaster or a mistake, for example someone running `FLUSHALL`.
 
+### Breadcrumb
+
+In error reporting: one entry in the short trail of what happened just before an error, such as
+"log line: cache miss", "HTTP GET users-service: 200", "query: SELECT post". Shown with the error,
+so you see the steps that led to it. Named after the trail of crumbs in the fairy tale.
+
 ### Cache
 
 A copy of data kept somewhere faster, so the slow source (a database, another service) is asked
@@ -224,9 +230,32 @@ it, which is the difference from [monkey patching](#monkey-patching), where a tr
 replaces the library's functions with its own wrapped copies. If nobody subscribes, posting costs
 almost nothing.
 
+### DSN
+
+Data source name: in Sentry, the address a project receives errors at, such as
+`https://<key>@o123.ingest.de.sentry.io/456`. The key in it can only send events, not read them,
+but anyone with it can send fake ones, so we keep it out of the repo.
+
 ### Endpoint
 
 The address clients connect to, host and port: `my-cache.abc123.euc1.cache.amazonaws.com:6379`.
+
+### Envelope
+
+The body of one HTTP request the Sentry SDK sends to Sentry. Like a letter: the address on the
+outside, the content inside. It is plain text, one small JSON object per line. For one error, three
+lines:
+
+```
+{"event_id":"9f2c...","sent_at":"...","dsn":"https://...@o1.ingest.de.sentry.io/2"}
+{"type":"event"}
+{"exception":{...},"tags":{"service":"gateway","correlationId":"01a2..."},"environment":"local"}
+```
+
+The first line says which event and where to, the second what kind of item follows (an error
+event), the third is the error itself. One request can carry several items, each with its own
+`type` line. Our tests fake the transport and read the third line, to see exactly what would have
+been sent.
 
 ### ETag and If-Match
 
@@ -278,6 +307,12 @@ What it saves depends on how the server computes the tag:
 | `If-None-Match` | `GET`                    | the browser, by itself | "Has it changed since my copy?"     | `304 Not Modified`        |
 | `If-Match`      | `PUT`, `PATCH`, `DELETE` | your code              | "Is it still the version I edited?" | `412 Precondition Failed` |
 
+### Event
+
+In Sentry: one error as it was sent once, with its message, stack trace, tags and contexts. Many
+events of the same bug are grouped into one [issue](#issue). (In messaging, an event is something
+that happened, published for others to react to, such as `comment.created`.)
+
 ### Eviction
 
 Redis deleting keys by itself to free memory when it reaches `maxmemory`, chosen by its
@@ -308,6 +343,12 @@ For checks whose failure must not take the whole site down, such as a rate limit
 
 Replacing a dead server with a standby copy, automatically. For Redis: a replica is promoted to
 primary and clients are pointed to it.
+
+### Fingerprint
+
+A short value computed from something, so that two things with the same fingerprint count as the
+same. Sentry builds one per error, by default from the stack trace of your own code: two
+`TypeError`s thrown at the same line get the same fingerprint and land in the same issue.
 
 ### Fork
 
@@ -362,6 +403,12 @@ is how a Node service scales.
 Code that records telemetry (spans, metrics) about a program. Automatic instrumentation is a
 package that does it for a library without changes to your code, for example one span per Express
 request; manual instrumentation is spans you create yourself for your own work.
+
+### Issue
+
+In Sentry: one bug, as a group of all the [events](#event) with the same
+[fingerprint](#fingerprint). It has a count, a first-seen and last-seen time, and a state
+(unresolved, resolved, archived). You resolve and get alerted about issues, not single events.
 
 ### Jitter
 
@@ -447,6 +494,12 @@ attached to a cache.
 Also writing the data to disk, so it survives a restart. Memory alone is wiped when the process
 stops.
 
+### PII
+
+Personally identifiable information: data that tells who a person is, such as a name, an email
+address, an IP address or a user id. The law (GDPR in the EU) limits where it may go, so it must not
+end up in logs, traces or error reports by accident.
+
 ### Pipelining
 
 Sending several commands without waiting for each answer, then reading all the answers. Three
@@ -500,6 +553,17 @@ anything that changed after the photo was taken is not in it.
 
 A geographic AWS location with several availability zones, for example `eu-central-1` (Frankfurt).
 
+### Regression
+
+A bug that was fixed and came back. In Sentry: a resolved [issue](#issue) that gets a new event is
+reopened and marked as regressed, which is one of the most useful things to be alerted about.
+
+### Release
+
+One version of the code as it was deployed, usually named by its git commit id. Error reporting
+uses it to say in which version a bug first appeared, and to match uploaded source maps to the code
+that produced an error.
+
 ### Replica
 
 A second (or third, ...) Redis server that keeps a live copy of the primary's data. It can answer
@@ -518,6 +582,12 @@ checking everything.
 
 In tracing, it means keeping only some traces: for example 10% of requests, decided at the start
 (head sampling), or every trace with an error, decided at the end (tail sampling).
+
+### SDK
+
+Software development kit: the library a service provides for using it from your code. The
+OpenTelemetry SDK records and sends spans; Sentry's SDK (`@sentry/node`) catches and sends errors.
+It runs inside your process, and its settings decide what data leaves it.
 
 ### Self time
 
@@ -562,11 +632,30 @@ why "give me ranks 1 to 10" and "insert with this score" are both fast.
 The state of all the data at one moment, saved as a file. Redis's RDB file is one; ElastiCache
 backups are snapshots.
 
+### Source map
+
+A file next to a compiled file (`app.js.map` next to `app.js`) that says which line of the compiled
+code came from which line of the original (`app.js:150` from `app.ts:209`). With it, a stack trace
+can name the TypeScript you wrote instead of the JavaScript that ran.
+
 ### Span
 
 One piece of work in a trace, with a start and an end: handling an HTTP request, one Redis
 command, one call to another service. It has its own id, the trace id, the id of its parent span,
 a name and details (attributes). Drawn as one bar in a waterfall.
+
+### Stack trace
+
+The list of function calls that were running when an error was created, newest first. Each line (a
+frame) names a function, a file, a line and a column, for example
+`at loadConfig (apps/gateway/src/config.ts:46:10)`. The top frame is where the error was thrown;
+the ones below are the calls that led there.
+
+### Tag
+
+In Sentry: a short key-value pair on an event, such as `service: gateway` or `correlationId:
+0199...`. Tags are indexed, so you can search and filter by them, and Sentry shows how their values
+are spread across an issue's events.
 
 ### Telemetry
 
@@ -606,6 +695,12 @@ password or the data.
 The timeline of one request across every service it touched: all its spans, connected into a tree
 by their parent links, sharing one trace id. Like a parcel's tracking page: every stop, and how
 long it waited at each.
+
+### Transport
+
+The part of an SDK that sends data over the network. Sentry's sends events over HTTPS in the
+background, so reporting an error never waits for the network; tests swap it for a fake one that
+only collects what would have been sent.
 
 ### TTL
 

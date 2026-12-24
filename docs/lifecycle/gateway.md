@@ -33,7 +33,8 @@ through, in order. Step 6.2 runs when the gateway is told to stop.
 | 1.7 | The result is frozen                                                                                    | Nothing can change the config after it was validated                                             |
 
 Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOWED_ORIGINS`,
-`TRUST_PROXY_HOPS`, `REDIS_URL`, `RATE_LIMIT_DEFAULT_PER_MINUTE`.
+`TRUST_PROXY_HOPS`, `REDIS_URL`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`SENTRY_DSN`, `SENTRY_ENVIRONMENT`.
 
 ## 2. Create the logger (`libs/observability`, `logging/logger.ts`)
 
@@ -49,16 +50,20 @@ Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOW
 | 2.7 | Where lines go: a test's own stream; `pino-pretty` when `NODE_ENV=development`; JSON on stdout in production | Readable locally; the log system needs JSON; containers log to stdout, never to files      |
 | 2.8 | Created once and passed to whatever needs it                                             | Tests can pass a logger that collects the lines                                             |
 
-## 3. Register the crash handlers (`libs/observability`, `crash/crash-handlers.ts`)
+## 3. Start error reporting and register the crash handlers (`libs/observability`, `error-reporting/start-error-reporting.ts`, `crash/crash-handlers.ts`)
 
-Done right after the logger, so errors in the rest of startup are caught too.
+Done right after the logger, so errors in the rest of startup are caught and reported too.
 
 | #   | What                                                                       | Why                                                                                              |
 | --- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 3.1 | `uncaughtException`: an error was thrown and nothing caught it            |                                                                                                  |
-| 3.2 | `unhandledRejection`: a promise failed and nobody used `await` or `.catch()` on it |                                                                                                  |
-| 3.3 | Both write one `fatal` JSON line (`crashed, exiting`)                      | Node's own output is plain text, so the log system could not search it or alert on it            |
-| 3.4 | Then exit 1 at once, without a graceful shutdown                           | After an unexpected error the process may be broken; Docker or Kubernetes start a fresh one. Once a handler is registered, Node no longer exits by itself |
+| 3.1 | Only with `SENTRY_DSN`: `startErrorReporting` starts Sentry, errors only, tagged `service: gateway`, environment from `SENTRY_ENVIRONMENT` (ADR 0021). Without it, nothing is started | Nothing leaves the machine in tests, CI or a fresh clone |
+| 3.1.1 | Only the integrations we chose (`defaultIntegrations: false`), no request data (`dataCollection` off), every event scrubbed of secrets (`beforeSend`) | The defaults would send request bodies, headers, source code and local variables |
+| 3.1.2 | Each event carries the trace id of the active span (`openTelemetryIntegration`) | An error in Sentry leads to its trace in Jaeger |
+| 3.2 | `uncaughtException`: an error was thrown and nothing caught it            |                                                                                                  |
+| 3.3 | `unhandledRejection`: a promise failed and nobody used `await` or `.catch()` on it |                                                                                                  |
+| 3.4 | Both write one `fatal` JSON line (`crashed, exiting`)                      | Node's own output is plain text, so the log system could not search it or alert on it            |
+| 3.5 | With Sentry on (3.1): the crash is reported, and the process waits for the send, at most 2 s, whether it works, times out or fails | `report` only queues; exiting at once would lose the report of the crash |
+| 3.6 | Then exit 1, without a graceful shutdown                                   | After an unexpected error the process may be broken; Docker or Kubernetes start a fresh one. Once a handler is registered, Node no longer exits by itself |
 
 ## 4. Create the Redis client and the HTTP server (`libs/redis`, `node:http`)
 
@@ -100,7 +105,7 @@ balancer stops sending new requests.
 | 6.2.4 | Waits for the drain delay (0 by default)                                                             | Behind a load balancer, it keeps serving until the balancer has noticed the 503. Our nginx checks no readiness, so 0 |
 | 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 8.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
 | 6.2.6 | Closes idle connections every 100ms while the server is closing                                     | A connection that becomes idle after `close()` would otherwise stay open for 65s (5.1) and hit the deadline |
-| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`; then, with tracing on, the SDK, with `shutdown()` | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them. The SDK goes last, because it sends the spans of everything before it, the Redis commands included |
+| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`; then, with Sentry on, error reporting, with `close(2 s)`, where "not everything sent in time" counts as a failure; then, with tracing on, the SDK, with `shutdown()` | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them. The SDK goes last, because it sends the spans of everything before it, the Redis commands included |
 | 6.2.8 | One failure is logged, and the remaining resources are still closed                                  | One broken resource does not leave the others open                                                    |
 | 6.2.9 | Exits 0, or 1 if anything failed to close; only one exit happens                                    | The deadline and the normal path cannot both exit                                                     |
 
@@ -149,6 +154,7 @@ Middleware runs in the order it is registered. This is also the path every reque
 | 9.12.2 | `type` links to the code in `docs/errors.md`; `instance` is `urn:uuid:<correlationId>`                              | A user who reports an error gives us the id to search the logs for                                      |
 | 9.12.3 | `title` in the client's language, chosen by `negotiateLocale` (`libs/http`, [9.12.3 in detail](#9123-in-detail-negotiatelocale)), plus `Vary: Accept-Language` and `Content-Language` | `Vary`: a cache never serves the Bulgarian error to an English user. `Content-Language`: says which language was actually sent, which may be the fallback |
 | 9.12.4 | For a 5xx, the original error goes to the request logger (`res.err`) instead of a log line of its own              | "Log once": one line per request, with the real stack                                                   |
+| 9.12.4.1 | With Sentry on (3.1), a 5xx is also reported, tagged with the request's `correlationId`; a 4xx never is | Someone learns that something broke, and the id the client got finds the report. A 4xx is the client's mistake, not a bug |
 | 9.12.5 | If the response has already started, the error is passed on to Express, which closes the connection. Headers set before the error (such as `Retry-After` from 9.8.1) are kept | A status and body can no longer be sent                                                                 |
 
 ### 9.3 in detail: helmet headers
@@ -302,3 +308,5 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (8.2) |
 | `stop_grace_period: 15s`                                                        | Longer than the 10s shutdown deadline (6.2.3)                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318`                               | Tracing on (0), sending to the `jaeger` container by its service name, for the same reason as `REDIS_URL` |
+| `SENTRY_DSN:` with no value; `SENTRY_ENVIRONMENT` defaults to `local`            | Passed through only if set in `.env` or the shell: Sentry on (3.1) for whoever has a DSN, off for everyone else |
+| The image's `CMD` starts Node with `--enable-source-maps`                        | Stack traces in the logs and in Sentry name the `.ts` file and line, not the compiled `dist/*.js` |
