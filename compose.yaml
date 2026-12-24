@@ -124,6 +124,20 @@ services:
     # purpose: tracing is optional, so a service with Jaeger down still starts and works; only the
     # spans it can't send are lost.
     image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    # Our own config instead of the built-in one, for tail sampling (keep errors, slow requests
+    # and a share of the rest; docker/jaeger/config.yaml, ADR 0020). Jaeger reads it only at
+    # startup: after editing the file, run `docker compose restart jaeger`.
+    command: ['--config=/etc/jaeger/config.yaml']
+    environment:
+      # The share of normal traces to keep, read by the config file. `:-100` keeps every trace
+      # unless the variable is set when compose runs. A different value makes compose recreate
+      # the container, which also empties its in-memory traces.
+      TRACE_SAMPLE_PERCENT: ${TRACE_SAMPLE_PERCENT:-100}
+      # Jaeger traces itself too, and by default sends those spans to localhost:4317 inside its
+      # own container, where nothing listens: the log fills with "connection refused" errors.
+      # `always_off` means Jaeger records no spans about itself, so it sends none. Our services'
+      # spans are not affected: this only configures Jaeger's own tracer.
+      OTEL_TRACES_SAMPLER: always_off
     ports:
       # The UI: open http://localhost:16686 and pick a service to search its traces.
       - '127.0.0.1:16686:16686'
@@ -131,6 +145,10 @@ services:
       # in this compose network use http://jaeger:4318 instead and don't need this port.
       # Jaeger's other OTLP port, 4317 (gRPC), stays closed: we don't use it.
       - '127.0.0.1:4318:4318'
+    volumes:
+      # The config file from the repo, at the path `command` names. `:ro` (read-only): Jaeger
+      # only needs to read it, and a process in the container can't change the repo's file.
+      - './docker/jaeger/config.yaml:/etc/jaeger/config.yaml:ro'
 
   gateway:
     # Prod-like mode only (ADR 0008): the gateway from its production image, the same image a

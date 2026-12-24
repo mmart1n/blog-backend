@@ -74,6 +74,9 @@ updates:
   # Images of the local stack in compose.yaml (Postgres, Redis, Floci, nginx, Jaeger). The Jaeger
   # image is also pinned in libs/integration-test-helpers/src/lib/jaeger-container.ts, which
   # Dependabot does not read: when its PR bumps Jaeger, copy the new tag and digest there too.
+  # Then check docker/jaeger/config.yaml against the new version: a Jaeger release can rename
+  # settings of its tail sampler, and a misspelled block still passes `jaeger validate`. Run
+  # `npx nx test-integration observability`, which tests the sampling rules (ADR 0020).
   - package-ecosystem: docker-compose
     directory: /
     target-branch: development
