@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import request from 'supertest';
+import { context, INVALID_SPAN_CONTEXT, trace } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { RPCType, setRPCMetadata } from '@opentelemetry/core';
 import { correlationMiddleware } from './correlation-middleware.ts';
 import { getCorrelationId } from './correlation.ts';
 // Shared test helpers (`@blog/observability/testing` for other projects).
@@ -72,5 +75,85 @@ describe('correlationMiddleware', () => {
     // handler and is skipped on every normal request. TypeScript cannot catch this, so this test
     // does. See "How Express tells normal middleware from error handlers" in docs/technologies.md.
     expect(correlationMiddleware().length).toBe(3);
+  });
+
+  describe('tracing', () => {
+    // Without a context manager, `context.with(...)` runs the function but makes nothing active,
+    // so the middleware would never see the request span set up below. The SDK registers one in
+    // the real gateway; here no SDK runs, so the tests register it themselves, and remove it
+    // afterwards so the other tests in this file run as before.
+    beforeAll(() => {
+      context.setGlobalContextManager(
+        new AsyncLocalStorageContextManager().enable(),
+      );
+    });
+
+    afterAll(() => {
+      context.disable();
+    });
+
+    /**
+     * Calls the middleware directly, without supertest: these tests check what it does to the
+     * span, not the HTTP response. It never reads the request and only calls `res.setHeader`, so
+     * two small stand-ins are enough; the casts tell TypeScript to accept them as Node's full
+     * types. Returns the recorded `setHeader` and `next`.
+     */
+    function runMiddleware() {
+      const setHeader = vi.fn();
+      const next = vi.fn();
+      middleware(
+        {} as IncomingMessage,
+        { setHeader } as unknown as ServerResponse,
+        next,
+      );
+      return { setHeader, next };
+    }
+
+    it('puts the correlation id on the request span', () => {
+      // Protects the `setAttribute` line: it is what lets the `X-Request-Id` a user quotes find
+      // the request's trace in Jaeger (Search, Tags `blog.correlation_id=<id>`).
+      //
+      // A span with no SDK behind it: a real `Span` object that records nothing, so no cast is
+      // needed. The spy records what the middleware sets on it.
+      const span = trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
+      const setAttribute = vi.spyOn(span, 'setAttribute');
+      // Makes it the request span the way the HTTP instrumentation does: through the RPC metadata
+      // in the context, which is where the middleware looks for it.
+      const withRequestSpan = setRPCMetadata(context.active(), {
+        type: RPCType.HTTP,
+        span,
+      });
+
+      const { setHeader } = context.with(withRequestSpan, runMiddleware);
+
+      // The same id on the span as in the header, not just any id.
+      //
+      // How the id is read: a `vi.fn()` records every call in `mock.calls`, a list with one entry
+      // per call, and each entry is the list of arguments of that call. The middleware calls
+      // `res.setHeader('X-Request-Id', id)` once, so:
+      // - `mock.calls[0]` is that first call, `['X-Request-Id', '<the id>']`,
+      // - `[1]` is its second argument, the id (`[0]` would be the header name).
+      // The `?.` keeps a broken middleware that never called `setHeader` from crashing here with
+      // "Cannot read properties of undefined": `correlationId` is then `undefined`, and the
+      // `toMatch` below fails with a clear message instead.
+      // `unknown`, because a `vi.fn()` without a type accepts any arguments; `toMatch` checks it
+      // is a string.
+      const correlationId: unknown = setHeader.mock.calls[0]?.[1];
+      expect(correlationId).toMatch(UUID_V7_PATTERN);
+      expect(setHeader).toHaveBeenCalledWith('X-Request-Id', correlationId);
+      expect(setAttribute).toHaveBeenCalledWith(
+        'blog.correlation_id',
+        correlationId,
+      );
+    });
+
+    it('does nothing when there is no request span (tracing off)', () => {
+      // Protects the `?.` before `.span`. With tracing off there is no RPC metadata in the
+      // context (here: the plain active context), and without the `?.` every request would
+      // throw "Cannot read properties of undefined" and get a 500. A throw fails this test.
+      const { next } = runMiddleware();
+      // The request still goes on to the next middleware.
+      expect(next).toHaveBeenCalledOnce();
+    });
   });
 });
