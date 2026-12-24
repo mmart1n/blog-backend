@@ -1,10 +1,11 @@
 import { createServer } from 'node:http';
-import { createShutdown, setServerTimeouts } from '@blog/http';
+import { createShutdown, setServerTimeouts, type Resource } from '@blog/http';
 import { connectWithin, createRedisClient } from '@blog/redis';
 import { createLogger, registerCrashHandlers } from '@blog/observability';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createRedisStore } from './rate-limit/rate-limiter.ts';
+import { tracing } from './instrumentation.ts';
 
 // How long the start waits for Redis before it listens without it. Long enough for a Redis that
 // starts at the same time (a few hundred ms locally), short enough that a Redis that is really
@@ -47,13 +48,33 @@ const redis = createRedisClient({
 const server = createServer();
 setServerTimeouts(server);
 
+// What to close on a stop, in this order, each one after the one before has finished. The HTTP
+// server always goes first (`createShutdown` adds it): it stops taking new requests and waits
+// until the running ones have sent their responses. Only requests send Redis commands, so once
+// the server is closed, no new command can arrive.
+// - Redis second. A request that is still finishing may still need it (rate limit, and from M5
+//   the session). `close()`, not `destroy()`: it waits for the replies to commands already sent.
+const shutdownResources: Resource[] = [
+  { name: 'redis', closeFn: () => redis.close() },
+];
+
+// - Tracing last. Spans wait in memory and are sent in batches every few seconds, so without this
+//   the spans of the last requests would be lost on every stop. Last, because by then every
+//   request and Redis command has ended, so all their spans are queued before this final send.
+// A local copy, because TypeScript does not narrow an imported value inside a callback, and the
+// alternative, `tracing!`, would switch the check off. The arrow function matters: passing
+// `sdk.shutdown` on its own would call it without its object (`this` would be `undefined`).
+// If the spans cannot be sent (Jaeger down), this fails within 2 s (`EXPORT_TIMEOUT_MS`), logs
+// `failed to close resource`, and the exit code is 1: the last spans really were lost.
+const sdk = tracing;
+if (sdk) {
+  shutdownResources.push({ name: 'tracing', closeFn: () => sdk.shutdown() });
+}
+
 const { checkReady, stop } = createShutdown({
   server,
   logger,
-  // What to close after the last request, in this order. Redis comes after the server, because a
-  // request that is still finishing may still need it. `close()`, not `destroy()`: it lets the
-  // commands already sent get their answers before the connection goes.
-  resources: [{ name: 'redis', closeFn: () => redis.close() }],
+  resources: shutdownResources,
   exitFn: process.exit,
 });
 

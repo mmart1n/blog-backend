@@ -30,6 +30,7 @@
     "@nx/eslint-plugin": "^24.1.1",
     "@nx/js": "24.1.1",
     "@nx/vitest": "^24.1.1",
+    "@opentelemetry/context-async-hooks": "^3.2.0",
     "@swc/helpers": "~0.5.18",
     "@testcontainers/redis": "^12.2.3",
     "@types/cors": "^2.8.19",

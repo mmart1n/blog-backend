@@ -19,6 +19,12 @@
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
+    },
+    "./tracing": {
+      "@blog/source": "./src/tracing.ts",
+      "types": "./dist/tracing.d.ts",
+      "import": "./dist/tracing.js",
+      "default": "./dist/tracing.js"
     }
   },
   "nx": {
@@ -28,6 +34,15 @@
     ]
   },
   "dependencies": {
+    "@opentelemetry/api": "~1.10.0",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.303.0",
+    "@opentelemetry/instrumentation-express": "^0.75.0",
+    "@opentelemetry/instrumentation-http": "^0.303.0",
+    "@opentelemetry/instrumentation-redis": "^0.75.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
+    "import-in-the-middle": "^3.7.2",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "tslib": "^2.3.0"

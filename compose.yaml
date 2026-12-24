@@ -1,6 +1,6 @@
 # Local stack (ADR 0008), in two modes from this one file:
-# - dev mode: only the stores, emulators and proxy run here; the Node services run on the host
-#   with `nx serve` (`npm run dev`).
+# - dev mode: only the stores, emulators, Jaeger and proxy run here; the Node services run on the
+#   host with `nx serve` (`npm run dev`).
 # - prod-like mode: the same, plus every service from its production image (`app` profile).
 #
 #   npm run infra:up     start and wait until every service is healthy
@@ -117,6 +117,21 @@ services:
       timeout: 3s
       retries: 10
 
+  jaeger:
+    # Collects the services' trace spans and shows them as waterfalls
+    # (docs/learning/opentelemetry.md). The all-in-one image keeps spans in memory only: a restart
+    # empties it, which is fine for local debugging. No healthcheck and nothing depends on it, on
+    # purpose: tracing is optional, so a service with Jaeger down still starts and works; only the
+    # spans it can't send are lost.
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      # The UI: open http://localhost:16686 and pick a service to search its traces.
+      - '127.0.0.1:16686:16686'
+      # OTLP over HTTP, where `npm run dev` services send spans (http://localhost:4318). Services
+      # in this compose network use http://jaeger:4318 instead and don't need this port.
+      # Jaeger's other OTLP port, 4317 (gRPC), stays closed: we don't use it.
+      - '127.0.0.1:4318:4318'
+
   gateway:
     # Prod-like mode only (ADR 0008): the gateway from its production image, the same image a
     # deploy would run. The `app` profile keeps it out of a plain `docker compose up` (dev mode,
@@ -144,6 +159,9 @@ services:
       # password comes from `.env` (compose fills in `${...}`, unlike Node's `--env-file`); `:?`
       # stops compose with that message if it is missing, instead of sending an empty password.
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
+      # Inside the compose network Jaeger is reached by its service name, not `localhost`
+      # (inside the container, `localhost` would be the gateway itself).
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
     # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).
     healthcheck:

@@ -2,6 +2,7 @@ import {
   originListSchema,
   originSchema,
   redisEnvSchema,
+  tracingEnvSchema,
 } from './env-schemas.ts';
 
 describe('originSchema', () => {
@@ -94,5 +95,34 @@ describe('redisEnvSchema', () => {
     });
     expect(result.success).toBe(false);
     expect(result.error?.message).not.toContain('topsecret');
+  });
+});
+
+describe('tracingEnvSchema', () => {
+  // The value `.env.example` uses for dev mode.
+  it('accepts http://localhost:4318', () => {
+    expect(
+      tracingEnvSchema.safeParse({
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
+      }).success,
+    ).toBe(true);
+  });
+
+  // A wrong value stops the service at startup instead of turning tracing silently off:
+  // - `localhost:4318`: the scheme is missing (a URL parser reads `localhost` as the scheme);
+  // - `ftp://x`: a scheme the OTLP exporter can't send to;
+  // - `''`: `OTEL_EXPORTER_OTLP_ENDPOINT=` with no value, more likely a mistake than a choice.
+  it.each(['localhost:4318', 'ftp://x', ''])('refuses %s', (url) => {
+    expect(
+      tracingEnvSchema.safeParse({ OTEL_EXPORTER_OTLP_ENDPOINT: url }).success,
+    ).toBe(false);
+  });
+
+  // Unset is allowed and means "tracing off". `{}` is what a missing variable looks like.
+  it('unset gives undefined', () => {
+    const result = tracingEnvSchema.safeParse({});
+    // `success` first: a failed parse also has no `data`, so the second line alone would pass.
+    expect(result.success).toBe(true);
+    expect(result.data?.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
   });
 });

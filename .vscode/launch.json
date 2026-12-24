@@ -7,7 +7,7 @@
   //
   // Add one entry per service as they arrive (users, blog, ...), copying the gateway one and
   // changing the name and the path. Infra (`npm run infra:up`) must be running for any service
-  // that uses Redis or Postgres; the gateway needs none yet.
+  // that uses Redis or Postgres; the gateway uses Redis, and Jaeger when tracing is on.
   "version": "0.2.0",
   "configurations": [
     {
@@ -19,6 +19,9 @@
       "runtimeArgs": [
         // Restart on save, like `nx serve`. The debugger re-attaches to the restarted process.
         "--watch",
+        // Start tracing before the app, like `nx serve` (apps/gateway/src/instrumentation.ts).
+        // Tracing is on only when `.env` sets OTEL_EXPORTER_OTLP_ENDPOINT.
+        "--import=./apps/gateway/src/instrumentation.ts",
         // Load local settings (PORT, LOG_LEVEL, ...) if `.env` exists, like `nx serve`.
         "--env-file-if-exists=.env",
         // Resolve `@blog/*` libraries to their `.ts` source instead of a build output, so you can

@@ -90,10 +90,11 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
-- Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`). Wipe data: `docker compose down --volumes`
+- Start / stop local infra (Postgres, Redis, Floci, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`). Wipe data: `docker compose down --volumes`
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
+- See traces: Jaeger UI at http://localhost:16686 (started by `infra:up`). Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`.env.example` sets it). Find one request with Search, Tags `blog.correlation_id=<its X-Request-Id>` (ADR 0019)
 - Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
 - Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
@@ -103,7 +104,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
 - Build image for one service: `npm run image:<name>` (for example `image:gateway`; Dockerfile in `apps/<name>/`, ADR 0010)
-- Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`)
+- Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`). It points the proxy at the gateway container; before `npx nx serve` afterwards, run `npm run infra:up` to point it back at your machine. Otherwise `https://localhost` still reaches the container's old code, or answers 502 once that container is stopped (`npm run dev` runs `infra:up` itself)
 
 ## Milestones
 M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.

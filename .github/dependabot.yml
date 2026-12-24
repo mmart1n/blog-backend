@@ -13,9 +13,16 @@ updates:
       # Nx packages must move together.
       nx:
         patterns: ['nx', '@nx/*']
+      # OpenTelemetry packages must move together too: `@opentelemetry/sdk-node` pins `core` and
+      # `sdk-trace` to exact versions and accepts only one minor of `api`, so one package updated
+      # on its own fails the install. One PR for all of them, majors included, and the loader hook
+      # with them. Most are 0.x, where a minor can break things: check a trace in Jaeger after one.
+      opentelemetry:
+        patterns: ['@opentelemetry/*', 'import-in-the-middle']
       minor-and-patch:
         patterns: ['*']
-        exclude-patterns: ['nx', '@nx/*']
+        exclude-patterns:
+          ['nx', '@nx/*', '@opentelemetry/*', 'import-in-the-middle']
         update-types: [minor, patch]
     ignore:
       # Nx majors need code migrations, so upgrade with "nx migrate" instead.
@@ -64,7 +71,9 @@ updates:
       - dependency-name: node
         update-types: ['version-update:semver-major']
 
-  # Images of the local stack in compose.yaml (Postgres, Redis, Floci, nginx).
+  # Images of the local stack in compose.yaml (Postgres, Redis, Floci, nginx, Jaeger). The Jaeger
+  # image is also pinned in libs/integration-test-helpers/src/lib/jaeger-container.ts, which
+  # Dependabot does not read: when its PR bumps Jaeger, copy the new tag and digest there too.
   - package-ecosystem: docker-compose
     directory: /
     target-branch: development

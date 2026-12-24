@@ -110,4 +110,7 @@ EXPOSE 3000
 # Exec form, with the distroless entrypoint `/nodejs/bin/node` in front. Node is PID 1 and gets
 # SIGTERM directly, so the graceful shutdown in main.ts runs. With `npm start` in between the
 # signal would not be forwarded and the orchestrator would kill the process mid-request.
-CMD ["apps/gateway/dist/main.js"]
+# `--import` loads instrumentation.js before main.js, so tracing patches Express and Redis before
+# the app loads them; tracing stays off unless OTEL_EXPORTER_OTLP_ENDPOINT is set. The `./` is
+# needed: without it Node would look for a package named `apps` in node_modules.
+CMD ["--import", "./apps/gateway/dist/instrumentation.js", "apps/gateway/dist/main.js"]
