@@ -45,9 +45,10 @@ function toProblem(error: AppError, locale: Locale): ProblemDetails {
 }
 
 /**
- * The body parser errors we answer ourselves, by their `type`. `express.json()` reads the body
- * before any route runs, and on failure calls `next(err)` with an error carrying a `type` string.
- * Without this table they would end as 500s, although the client sent the bad body.
+ * The body parser errors we answer with their own code, by their `type`. `express.json()` reads
+ * the body before any route runs, and on failure calls `next(err)` with an error carrying a `type`
+ * string. Without this table they would end as 500s, although the client sent the bad body. The
+ * ones not listed here get the generic `BAD_REQUEST` (see `fromClientHttpError`).
  *
  * A `Map`, not a plain object: a plain object also "has" every key it inherits from
  * `Object.prototype`, so a lookup for `type: 'constructor'` would find a function instead of
@@ -62,6 +63,14 @@ const BODY_PARSER_ERRORS: ReadonlyMap<
   // The body is over the `limit` given to `express.json()`. The parser stops reading at the
   // limit, so an attacker cannot fill the server's memory with one huge request.
   ['entity.too.large', { status: 413, code: ErrorCode.PAYLOAD_TOO_LARGE }],
+  // `Content-Encoding` names a compression the parser cannot undo (`Content-Encoding: bogus`).
+  // Only `gzip`, `deflate`, `br` and `identity` are understood.
+  [
+    'encoding.unsupported',
+    { status: 415, code: ErrorCode.UNSUPPORTED_CONTENT_ENCODING },
+  ],
+  // `Content-Type` names a charset the parser cannot decode (`charset=bogus`).
+  ['charset.unsupported', { status: 415, code: ErrorCode.UNSUPPORTED_CHARSET }],
 ]);
 
 /**
@@ -91,6 +100,82 @@ function fromBodyParserError(err: unknown): AppError | undefined {
   // (`Unexpected token 'x', "{x" is not valid JSON`), and it could not be translated anyway.
   // The original stays as `cause`, for the logs only.
   return known ? new AppError({ ...known, cause: err }) : undefined;
+}
+
+/**
+ * A type guard for an error that says "the client's fault, safe to show": a 4xx `status` and
+ * `expose: true`. That is how the `http-errors` package marks the errors it creates, and the body
+ * parser builds every error with it. It sets `expose` to `true` for every 4xx and `false` for
+ * every 5xx, so checking both is a double lock: a server-side failure can never pass as the
+ * client's mistake, and an error that only happens to have a `status` field is not enough.
+ */
+function isClientHttpError(
+  value: unknown,
+): value is { status: number; expose: true } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'status' in value &&
+    typeof value.status === 'number' &&
+    value.status >= 400 &&
+    value.status <= 499 &&
+    'expose' in value &&
+    value.expose === true
+  );
+}
+
+/**
+ * The fallback for every other client error from the body parser (or any `http-errors` 4xx):
+ * kept at its own status, with the generic code `BAD_REQUEST`. The table above cannot list them
+ * all: a corrupt gzip body arrives with no `type` at all, and a new library version may add more.
+ * Without this, each of them would be a 500 and, worse, reported to Sentry as our bug: anyone
+ * could then use up the monthly error quota with one header in a `curl` loop, and real errors
+ * would be dropped for the rest of the month.
+ *
+ * Cases this covers today: a connection dropped mid-body (`request.aborted`), a body whose length
+ * does not match `Content-Length` (`request.size.invalid`), a gzip body that does not unpack.
+ * Real 5xx errors from the parser (`stream.not.readable`, a bug on our side) do not pass the
+ * guard, so they stay 500s and are still reported.
+ */
+function fromClientHttpError(err: unknown): AppError | undefined {
+  if (!isClientHttpError(err)) {
+    return undefined;
+  }
+
+  // No `detail`, for the same reason as above: the message is the library's, in English, and for
+  // a gzip error it names zlib internals (`incorrect header check`).
+  return new AppError({
+    status: err.status,
+    code: ErrorCode.BAD_REQUEST,
+    cause: err,
+  });
+}
+
+/**
+ * Our `AppError` for a URL path value that cannot be decoded, or `undefined` for anything else.
+ *
+ * Express's router decodes each route parameter (`:slug` in `/posts/:slug`) with
+ * `decodeURIComponent`. A broken `%` escape, such as `/posts/%E0%A4%A`, makes that throw a
+ * `URIError`, and the router adds `status: 400` to it, but not `expose`. So the fallback above
+ * refuses it, on purpose: its rule is "only what `http-errors` marked as the client's fault".
+ * This check names the one case we know, instead of loosening that rule for everyone.
+ *
+ * Both conditions, because each alone is too broad: a `URIError` can come from our own code
+ * decoding something (a bug, so a 500), and `status: 400` alone is the "another library" case.
+ * Without this, any visitor could produce a 500 (and a Sentry report) by typing a bad URL.
+ */
+function fromRouterError(err: unknown): AppError | undefined {
+  if (!(err instanceof URIError) || !('status' in err) || err.status !== 400) {
+    return undefined;
+  }
+
+  // No `detail`: the router's message repeats the client's raw input (`Failed to decode param
+  // '%E0%A4%A'`), which must never be echoed back.
+  return new AppError({
+    status: 400,
+    code: ErrorCode.MALFORMED_URL,
+    cause: err,
+  });
 }
 
 /**
@@ -125,17 +210,26 @@ export function errorHandler(): ErrorRequestHandler {
       return next(err);
     }
 
-    // Three cases, checked in this order:
+    // Five cases, checked in this order:
     // 1. Our own `AppError`: safe to show as is, because we wrote its code and detail for the client.
-    // 2. An error from Express's body parser (bad JSON, body too large): the client's mistake, so
-    //    it becomes our 400 or 413 instead of a 500. Its message is dropped (see `fromBodyParserError`).
-    // 3. Anything else (a bug, a driver error): a generic 500 with no detail, because its message
+    // 2. A body parser error we know by its `type` (bad JSON, body too large, unknown encoding or
+    //    charset): the client's mistake, so it gets its own 4xx code. Its message is dropped
+    //    (see `fromBodyParserError`).
+    // 3. A URL path value the router could not decode (a broken `%` escape): 400 `MALFORMED_URL`.
+    // 4. Any other error marked as the client's fault (a 4xx with `expose: true`, such as a body
+    //    cut off halfway): kept at its 4xx, with the generic `BAD_REQUEST`.
+    // 5. Anything else (a bug, a driver error): a generic 500 with no detail, because its message
     //    can leak internals such as SQL, file paths or hostnames.
-    // In cases 2 and 3 the original error stays as `cause`, so the logs still show what happened.
+    // Order matters between 2 and 4: every error in the table would also pass the fallback's
+    // check, and it would get the vague `BAD_REQUEST` instead of its own code. 3 and 4 never
+    // match the same error (the router's has no `expose`), so their order is free.
+    // In cases 2 to 5 the original error stays as `cause`, so the logs still show what happened.
     const error =
       err instanceof AppError
         ? err
         : (fromBodyParserError(err) ??
+          fromRouterError(err) ??
+          fromClientHttpError(err) ??
           new AppError({
             status: 500,
             code: ErrorCode.INTERNAL_ERROR,

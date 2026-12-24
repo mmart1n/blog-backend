@@ -72,6 +72,30 @@ The body was sent as `application/json` but is not valid JSON: a missing quote, 
 
 The body is larger than the API accepts (100 KB for JSON). The server stops reading at the limit, so nothing in it was processed. Send a smaller body.
 
+## UNSUPPORTED_CONTENT_ENCODING
+
+**Status:** 415
+
+The `Content-Encoding` header names a compression the server cannot undo, such as `Content-Encoding: bogus`. Only `gzip`, `deflate`, `br` and `identity` are accepted. Nothing in the body was read. Send it uncompressed (leave the header out) or with one of those.
+
+## UNSUPPORTED_CHARSET
+
+**Status:** 415
+
+The `charset` in `Content-Type` is one the server cannot decode, such as `application/json; charset=bogus`. Nothing in the body was read. Send the body as UTF-8, or leave `charset` out, which means UTF-8 for JSON.
+
+## BAD_REQUEST
+
+**Status:** 400 (or another 4xx, if the server's body parser chose one)
+
+The body could not be read for a reason that has no code of its own: the connection dropped before the body was complete, the body was shorter or longer than its `Content-Length`, or a body marked `Content-Encoding: gzip` did not unpack. Nothing in it was processed. The response has no `detail`, because the parser's message is in English and describes internals. Check how the request is built and send it again.
+
+## MALFORMED_URL
+
+**Status:** 400
+
+A value in the URL path has a broken `%` escape and cannot be decoded, such as `/api/v1/posts/%E0%A4%A` (the last escape is missing a digit). Nothing was processed. The response has no `detail`, because the server's message repeats the raw value. Encode every value put into a path with `encodeURIComponent` and send the request again.
+
 ## ORIGIN_NOT_ALLOWED
 
 **Status:** 403
