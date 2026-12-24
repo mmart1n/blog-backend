@@ -401,8 +401,9 @@ But a single service can't do it, because it only sees its own spans. It needs a
 holds all spans of every trace in memory for a while, until the trace is complete, then decides.
 More memory, and one more program to run.
 
-Locally and in a demo, the simple answer is to keep 100%: there is little traffic, and you want to
-see every request.
+Tail sampling usually runs in the Collector. Jaeger v2 is built on the Collector, so it can do it
+too: this project keeps every 5xx, every slow trace and a share of the rest, in Jaeger itself
+(section 5, "Which traces are kept").
 
 ### Traces and logs together
 
@@ -557,15 +558,17 @@ setting.
 ## 5. How this project uses it
 
 Only the gateway is traced so far; every later service gets the same setup when it is created.
-The decision and its alternatives are in [ADR 0019](../decisions/0019-tracing.md), and the exact
-order of the startup and shutdown steps is in the
-[gateway lifecycle](../lifecycle/gateway.md), step 0.
+The decisions and their alternatives are in [ADR 0019](../decisions/0019-tracing.md) (tracing)
+and [ADR 0020](../decisions/0020-tail-sampling.md) (which traces are kept), and the exact order of
+the startup and shutdown steps is in the [gateway lifecycle](../lifecycle/gateway.md), step 0.
 
 ### The pieces
 
 | File                                                    | What it does                                                                                       |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `compose.yaml`, service `jaeger`                        | Runs Jaeger locally: UI on port 16686, OTLP receiver on port 4318, spans in memory                 |
+| `compose.yaml`, service `jaeger`                        | Runs Jaeger locally: UI on port 16686, OTLP receiver on port 4318, spans in memory. Sets `TRACE_SAMPLE_PERCENT` (100 by default) |
+| `docker/jaeger/config.yaml`                             | Jaeger's own config: the receiver, the storage, the UI and the tail-sampling rules                 |
+| `scripts/stack.sh`                                      | Sets `TRACE_SAMPLE_PERCENT=10` for the prod-like mode                                              |
 | `.env.example`, `OTEL_EXPORTER_OTLP_ENDPOINT`           | Where to send spans. Unset means tracing is off                                                    |
 | `libs/config`, `tracingEnvSchema`                       | Checks that the endpoint is an `http://` or `https://` URL with a host                             |
 | `libs/observability/src/lib/tracing/start-tracing.ts`   | `startTracing`: the loader hook, the SDK, the three instrumentations, the batch processor          |
@@ -625,6 +628,50 @@ which is our correlation id: the `X-Request-Id` header, also in the error's `ins
 Either way he lands on the same trace and the same log lines. That is why both ids exist and
 each one points at the other (section 2, "Traces and logs together").
 
+### Which traces are kept
+
+The gateway sends every span. Jaeger decides, per whole trace, whether to store it: tail sampling
+(section 2), set up in `docker/jaeger/config.yaml`. A trace is kept if **any** of three rules says
+so:
+
+| Rule                | Keeps                                        | Why                                              |
+| ------------------- | -------------------------------------------- | ------------------------------------------------ |
+| `errors`            | a span with HTTP status 500 to 599           | server failures, what traces are mostly for      |
+| `slow`              | the whole trace took longer than 500 ms      | latency problems                                 |
+| `share-of-the-rest` | `TRACE_SAMPLE_PERCENT` of all other traces   | a picture of what a normal request looks like    |
+
+`TRACE_SAMPLE_PERCENT` is 100 in `npm run dev`, so Ben sees every request while he debugs, and
+10 in `npm run stack`, like production would. The share is chosen by hashing the trace id, so all
+spans of one trace get the same answer.
+
+How one trace goes through it:
+
+```
+gateway                 Jaeger
+───────                 ──────
+request ends
+spans wait up to 5 s ─► spans arrive, held in memory
+(batch processor)       root span (GET) arrived? wait 1 s more   (at most 5 s after the first span)
+                        any rule says keep?
+                          yes ─► stored, searchable in the UI
+                          no  ─► dropped, gone for good
+```
+
+So a request shows up in the UI 1 to 6 s after it ended. The root span (the request's top span)
+ends last, which is why its arrival is the signal that the trace is complete.
+
+**Why "error" is the HTTP status, not the span status.** OpenTelemetry spans have their own status,
+and `ERROR` sounds like the obvious rule. But the Express instrumentation marks a middleware span
+`ERROR` whenever the middleware calls `next(err)`, and our 404, 400 and 401 responses all do (they
+are `AppError`s). A Redis span is `ERROR` on `NOSCRIPT`, a harmless retry after Redis restarts.
+With that rule, every 404 would be kept, and a bot trying 10,000 random URLs would store 10,000
+traces. 4xx are the caller's mistakes, so they count as normal requests.
+
+What this means for Ana and Ben in prod-like mode: if Ana's error page was a 500, its trace is
+always there. If it was a 404, there is a 9 in 10 chance it was dropped, and Ben finds the request
+through the logs instead. Its log line still carries a `traceId`; it just leads nowhere in Jaeger.
+The logs are the full record, the traces a sample.
+
 ### With tracing off
 
 Without `OTEL_EXPORTER_OTLP_ENDPOINT`, `instrumentation.ts` starts nothing. No library is patched,
@@ -649,9 +696,14 @@ loses those last spans; its log lines are already written.
 | `correlation-middleware.spec.ts` (unit)  | The correlation id lands on the request span; with no span, nothing breaks                     |
 | `logger.spec.ts` (unit)                  | Log lines inside a span get its ids; outside one, none                                           |
 | `tracing.integration.spec.ts` (gateway)  | The real gateway, started with `--import`, against a real Redis and a real Jaeger: the trace arrives even after an immediate stop, the log line has its trace id, Redis spans have no arguments, probes are not traced, and tracing off works |
+| `tail-sampling.integration.spec.ts` (observability) | Two real Jaegers started with `docker/jaeger/config.yaml`, at 0% and 100%: a 5xx and a slow trace are kept at 0%, a normal one is dropped at 0% and kept at 100% |
 
-The integration test exists because the most important behaviour only appears in the real
-process: without `--import`, nothing is patched, and no unit test would notice.
+The gateway's integration test exists because the most important behaviour only appears in the
+real process: without `--import`, nothing is patched, and no unit test would notice. The
+tail-sampling test sends made-up spans from the test itself, because what it tests is the config
+file. Proving that a trace was dropped needs a trick: a search that finds nothing proves little
+(Jaeger could be broken), so the test sends a 503 marker along and waits until the marker is
+found. Then Jaeger works and has decided, and the missing normal trace really was dropped.
 
 ### What comes later
 
@@ -661,8 +713,9 @@ process: without `--import`, nothing is patched, and no unit test would notice.
 - **M10, SQS:** a message is not an HTTP call, so the trace context has to ride along in the
   message (as message attributes). Then the `worker`'s spans join the trace of the request that
   caused the event.
-- **Tail sampling,** in its own PR after this one: Jaeger keeps every trace with an error or a slow
-  one, and only some of the rest.
+- **M15, several Jaegers or Collectors:** tail sampling needs every span of a trace in the same
+  instance. With more than one, a first layer of Collectors with the load-balancing exporter routes
+  spans by trace id (interview question in section 8).
 - **M14, metrics:** request rate, error rate and latency, with Prometheus and Grafana.
 - **Redis without patching, maybe one day.** node-redis 6.4 already announces each command itself
   on Node's [`diagnostics_channel`](glossary.md#diagnostics-channel) (a built-in way for a library
@@ -689,6 +742,13 @@ These are the ones worth telling in an interview, because each one fails silentl
 - **Code from older examples.** In version 3.x, `sdk-trace-base` became `sdk-trace`, and
   `BatchSpanProcessor` takes one options object. Most examples online show the 2.x form, which
   fails the typecheck and, run anyway, crashes on the first send.
+- **A config typo that drops every normal trace.** In Jaeger's config, a misspelled settings block
+  under a policy (`probalistic:` for `probabilistic:`) passes `jaeger validate`, and the policy runs
+  with no settings: a 0% share. Errors and slow traces still appear, so it looks like it works. Only
+  a test that expects a normal trace at 100% notices.
+- **"Error" that means every 4xx.** A sampling rule on the span status `ERROR` sounds right, but
+  the Express instrumentation sets it on every `next(err)`, so every 404 would be kept. We read the
+  HTTP status instead (500 to 599).
 
 ## 7. The settings we chose
 
@@ -698,7 +758,9 @@ These are the ones worth telling in an interview, because each one fails silentl
 | Service name                    | `gateway`                              | `unknown_service:node`     | The name in Jaeger's service list; with the default, every service would look the same       |
 | Batch: how often, how many      | every 5 s, up to 512 spans per send    | the same                   | The defaults suit us. The queue holds 2048 spans; beyond that, new spans are dropped         |
 | Timeout of one send             | 2 s (exporter and processor)           | 10 s and 30 s              | Stays inside the 10 s shutdown deadline                                                      |
-| Sampling                        | every trace                            | the same                   | Little traffic; tail sampling comes next                                                     |
+| Sampling in the SDK (head)      | every trace                            | the same                   | Jaeger decides at the tail, so it must see every span                                        |
+| Sampling in Jaeger (tail)       | every 5xx, every trace over 500 ms, `TRACE_SAMPLE_PERCENT` of the rest | none: every trace kept | 100% in `npm run dev`, 10% in `npm run stack` (ADR 0020)                  |
+| Sampling decision               | 1 s after the root span, at most 5 s   | 30 s, no root-span rule    | A trace shows up within seconds; the root span ends last, so the trace is complete by then   |
 | Instrumentations                | HTTP, Express, Redis                   | none                       | Only what we use; the "auto" bundle patches dozens of libraries and adds noise               |
 | Health probes                   | not traced                             | traced                     | They would bury the real requests                                                            |
 | Redis command text              | the command name only                  | the whole command, values masked | Keys hold IP addresses and, from M5, session ids                                      |
@@ -736,6 +798,28 @@ hold all spans of a trace in memory until it ends. The production catch: with se
 behind a load balancer, the spans of one trace land on different Collectors, and none of them
 sees the whole trace. You add a first layer that routes by trace id (the Collector's
 load-balancing exporter), so every span of one trace reaches the same Collector.
+
+**With tail sampling, what does the SDK sample?**
+Nothing: it sends 100%. The tail sampler can only keep what it receives. If the service dropped 90%
+at the start, the errors among them would be gone before anyone knew they were errors. The cost of
+sending everything is network to the Collector; the saving is in storage.
+
+**What does tail sampling cost, and how long does it wait?**
+Memory: every trace's spans are held until the decision. And delay: a trace appears only after it.
+The Collector's default wait is 30 s after the first span. We decide 1 s after the root span
+arrives (at most 5 s), because the root span ends last. Wait too short, and spans that arrive late
+(a slow service, a big batch) miss the decision and are judged on their own.
+
+**Which traces would you keep?**
+Every server error (5xx), every trace slower than a threshold, and a small share of the rest, so
+you still know what normal looks like. Not "every span with status ERROR": instrumentations set it
+for handled cases too (Express on every `next(err)`, so every 404), and client errors from bots
+would flood the store.
+
+**The sampler config passes validation, but normal traces stopped appearing. Where do you look?**
+At the names in the config. Validation checks the shape, not every key: a misspelled settings block
+under a policy is ignored, and a percentage policy with no settings means 0%. Errors and slow traces
+still show up, which hides it. A test that sends a normal span at 100% and expects it catches it.
 
 **What happens to spans when a container stops?**
 They wait in a batch in memory, so a plain exit loses up to a few seconds of them. On `SIGTERM`

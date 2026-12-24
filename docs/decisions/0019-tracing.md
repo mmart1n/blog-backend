@@ -20,7 +20,7 @@ Logs show what one service did, but not where one request spent its time across 
   - Every log line written inside a span carries `traceId` and `spanId` (the logger's `mixin`), so a log line leads to its trace.
   - The correlation middleware puts the correlation id on the request's top span as `blog.correlation_id`, so the `X-Request-Id` a user quotes finds the trace in Jaeger's search.
   - The correlation id stays our own id, separate from the trace id: it works with tracing off, and it is what the client sees in `X-Request-Id` and in the `instance` field of an error (ADR 0012).
-- **Every trace is kept for now.** Sampling (keeping only the slow and failing ones) follows in its own PR, as tail sampling in Jaeger.
+- **Every trace is kept for now.** Sampling (keeping only the slow and failing ones) follows in its own PR, as tail sampling in Jaeger. Replaced by ADR 0020.
 - **Pinned versions.** `@opentelemetry/sdk-node` pins `@opentelemetry/core` and `@opentelemetry/sdk-trace` to exact versions and accepts only one minor of `@opentelemetry/api`. Ours match it exactly (`api` `~1.10.0`), and all `@opentelemetry/*` packages are updated together.
 
 ## Consequences

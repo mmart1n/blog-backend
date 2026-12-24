@@ -94,9 +94,9 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
-- See traces: Jaeger UI at http://localhost:16686 (started by `infra:up`). Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`.env.example` sets it). Find one request with Search, Tags `blog.correlation_id=<its X-Request-Id>` (ADR 0019)
+- See traces: Jaeger UI at http://localhost:16686 (started by `infra:up`). Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`.env.example` sets it). Find one request with Search, Tags `blog.correlation_id=<its X-Request-Id>` (ADR 0019). A trace appears 1 to 6 s after the request. Jaeger keeps every 5xx, every trace over 500 ms and `TRACE_SAMPLE_PERCENT` of the rest: 100 with `npm run dev`, 10 with `npm run stack` (tail sampling, `docker/jaeger/config.yaml`, ADR 0020). After editing that file: `docker compose restart jaeger`
 - Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
-- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
+- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`, `observability`). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
