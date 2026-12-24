@@ -1,4 +1,5 @@
 import {
+  errorReportingEnvSchema,
   originListSchema,
   originSchema,
   redisEnvSchema,
@@ -124,5 +125,76 @@ describe('tracingEnvSchema', () => {
     // `success` first: a failed parse also has no `data`, so the second line alone would pass.
     expect(result.success).toBe(true);
     expect(result.data?.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
+  });
+});
+
+// The DSNs here are made up, in the shape of a real one. Never paste a real DSN into a test: the
+// repo is public, and anyone with it can send junk errors to that Sentry project.
+describe('errorReportingEnvSchema', () => {
+  it('accepts a DSN-shaped URL', () => {
+    expect(
+      errorReportingEnvSchema.safeParse({
+        SENTRY_DSN: 'https://abc@o1.ingest.de.sentry.io/2',
+      }).success,
+    ).toBe(true);
+  });
+
+  // A wrong value stops the service at startup instead of turning error reporting silently off:
+  // - `http://...`: Sentry accepts HTTPS only, and the key would travel in clear text;
+  // - `not-a-url`: something else pasted by mistake;
+  // - `''`: `SENTRY_DSN=` with no value, usually a deploy step that failed to fill it in.
+  it.each(['http://abc@o1.ingest.de.sentry.io/2', 'not-a-url', ''])(
+    'refuses %s',
+    (url) => {
+      expect(
+        errorReportingEnvSchema.safeParse({ SENTRY_DSN: url }).success,
+      ).toBe(false);
+    },
+  );
+
+  // Unset is allowed and means "report nothing". `{}` is what a missing variable looks like.
+  it('unset gives undefined', () => {
+    const result = errorReportingEnvSchema.parse({});
+
+    expect(result.SENTRY_DSN).toBeUndefined();
+  });
+
+  // Config errors end up in the logs, so the message must not repeat the DSN's key. The key is a
+  // word that appears nowhere in our own message, so finding it would mean the value leaked.
+  it('never puts the key in the error message', () => {
+    const result = errorReportingEnvSchema.safeParse({
+      SENTRY_DSN: 'http://topsecretkey@o1.ingest.de.sentry.io/2',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.message).not.toContain('topsecretkey');
+  });
+
+  // Without the variable, errors are still labelled, as `local`.
+  it('SENTRY_ENVIRONMENT defaults to local', () => {
+    const result = errorReportingEnvSchema.parse({
+      SENTRY_DSN: 'https://abc@o1.ingest.de.sentry.io/2',
+    });
+
+    expect(result.SENTRY_ENVIRONMENT).toBe('local');
+  });
+
+  // Refused, so the service stops at startup:
+  // - `staging`: a name outside local, dev and prod would create a new environment in Sentry that
+  //   no filter or alert covers;
+  // - `''`: `SENTRY_ENVIRONMENT=` with no value. It does not fall back to `local`: zod's
+  //   `.default()` applies only when the value is missing (`undefined`), not when it is empty. As
+  //   for the DSN, an empty value is more likely a mistake than a choice. (Compose can't produce
+  //   it: `${SENTRY_ENVIRONMENT:-local}` treats empty like missing.)
+  // The message lists the allowed values (it contains `local`), so the fix is obvious. It does not
+  // repeat the wrong value, which is why the check is for `local` and not for the input.
+  it.each(['staging', ''])('SENTRY_ENVIRONMENT refuses %s', (environment) => {
+    const result = errorReportingEnvSchema.safeParse({
+      SENTRY_DSN: 'https://abc@o1.ingest.de.sentry.io/2',
+      SENTRY_ENVIRONMENT: environment,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.message).toContain('local');
   });
 });

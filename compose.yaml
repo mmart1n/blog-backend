@@ -180,6 +180,13 @@ services:
       # Inside the compose network Jaeger is reached by its service name, not `localhost`
       # (inside the container, `localhost` would be the gateway itself).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      # Error reporting to Sentry (ADR 0021). No value after the colon on purpose: compose then
+      # copies `SENTRY_DSN` from `.env` (or the shell) when it is set there, and leaves it unset in
+      # the container when it is not. `${SENTRY_DSN:-}` would pass an empty string instead, which
+      # the gateway refuses at startup, so `npm run stack` would fail without a Sentry account.
+      SENTRY_DSN:
+      # `local` unless `.env` says otherwise, so Sentry labels errors from this machine as local.
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
     # No `ports:` on purpose. The gateway is reachable only through the proxy, as it would be
     # behind an ALB, so nothing can bypass the edge (TLS, forwarded headers, body limit).
     healthcheck:
