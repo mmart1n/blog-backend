@@ -489,6 +489,26 @@ speaks OTLP can send to any of them.
 ElastiCache's replacement for a config file: a named set of settings (`maxmemory-policy` and others)
 attached to a cache.
 
+### Percentile
+
+A way to say how long most requests take. The number after the "p" says how many percent of the
+requests are covered, and the value says how long they took at most. Example: 10 people open a post,
+and their waiting times are sorted from fastest to slowest:
+
+```
+20  22  25  25  28  30  30  35  40  2000   (ms)
+```
+
+- **p50** (the median): count 5 of 10 from the left, 28 ms. Half of the people waited 28 ms or less.
+- **p90:** count 9 of 10, 40 ms. 90% waited 40 ms or less.
+- **p99** needs more measurements. With 1,000 requests, count 990 from the left. "p99 = 200 ms" means
+  990 of them took 200 ms or less, and the 10 slowest took longer.
+- **The average** is about 225 ms, which describes nobody: nine people waited 40 ms or less, and one
+  waited 2 seconds.
+
+Used to choose a timeout: a little above p99, almost all normal calls fit, and only the stuck ones
+are cut off.
+
 ### Persistence
 
 Also writing the data to disk, so it survives a restart. Memory alone is wiped when the process
