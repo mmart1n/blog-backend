@@ -22,6 +22,11 @@
     ]
   },
   "dependencies": {
+    "@blog/observability": "*",
+    "opossum": "^10.0.0",
     "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@types/opossum": "^8.1.9"
   }
 }
