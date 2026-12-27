@@ -30,9 +30,12 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@nx/*'
         update-types: ['version-update:semver-major']
-      # ESLint majors must be supported by Nx's ESLint plugin first (ESLint 10 broke it, #39).
-      # ESLint moves together with Nx through "nx migrate".
+      # A new ESLint major is moved by hand, in one PR (#131): Nx's ESLint plugin must support it
+      # first, and `eslint` and `@eslint/js` must have the same major. After it, check that our own
+      # rules still report forbidden code: a rule that stops working leaves CI green.
       - dependency-name: eslint
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@eslint/js'
         update-types: ['version-update:semver-major']
       # The types must match the Node runtime (Node 24 LTS). Newer types would let code compile
       # against APIs that do not exist at runtime. They move with the Node LTS upgrade below.
