@@ -73,6 +73,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
+- Every release gets a tag and a GitHub Release on its merge commit in `main`: `v0.<milestone>.0`, and `v0.<milestone>.1` and so on for a hotfix. Claude creates it with `gh release create` after the owner has merged. The versions in `package.json` are not maintained (ADR 0024).
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
