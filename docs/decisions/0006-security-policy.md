@@ -36,7 +36,7 @@ The repository is public and the demo will be reachable from the internet, with 
 - The image Lambda checks magic bytes (JPEG, PNG, WebP only, no SVG), caps the input pixel count to reject decompression bombs, and strips metadata such as GPS location.
 
 ### Queries and outbound calls
-- SQL goes through Prisma only. Raw unsafe queries are blocked by an ESLint rule (M4).
+- SQL goes through Prisma only. Raw unsafe queries are blocked by an ESLint rule (M6, in the PR that installs Prisma: the unsafe methods differ between Prisma 7 and 8, and a rule with the wrong names would protect nothing).
 - DynamoDB queries use expression attribute values only (M12).
 - OpenSearch queries use `match` or `multi_match` with the user's text as a value, never `query_string` (M10).
 - Outbound HTTP goes only to allowlisted hosts from config. No user-supplied URL is ever fetched (M4).
