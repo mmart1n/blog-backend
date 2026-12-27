@@ -266,7 +266,7 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **Pitfall: tag values.** A tag with the value `undefined` is dropped on the way (JSON leaves it out), but an empty string is sent as an empty tag. `report` adds `correlationId` only when there is one.
 - **Pitfall: an empty `SENTRY_DSN` from compose.** `SENTRY_DSN: ${SENTRY_DSN:-}` would hand the container an empty string, which the config refuses (an empty value is not a URL). `SENTRY_DSN:` with no value passes the variable through only if it is set in `.env` or the shell, and leaves it unset otherwise.
 - **Pitfall: a client must not be able to make a 500.** Every 5xx is a report, and the free plan has 5,000 a month. A bad header or URL that ended as a 500 would let anyone spend the quota with `curl`, and real errors would be dropped for the rest of the month. The error handler answers every client error with a 4xx (ADR 0013).
-- **Pitfall: the EU region.** An EU account sends to `o<org>.ingest.de.sentry.io`. The DSN carries the right host, so it must be copied as Sentry shows it, and the SSRF allowlist (M4) must include it.
+- **Pitfall: the EU region.** An EU account sends to `o<org>.ingest.de.sentry.io`. The DSN carries the right host, so it must be copied as Sentry shows it.
 - **Testing without a Sentry account:** `Sentry.createTransport` builds a fake transport that collects each envelope instead of sending it. An envelope is three lines of JSON, and the event is the third.
 
 ## Production patterns
@@ -354,6 +354,16 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **Pitfall: retrying a write.** If the comment was saved and only the answer got lost, a retry saves it again. A test against a real HTTP server showed three saved copies. So a call is retried only when it is marked `idempotent`.
 - **Pitfall: counting the wrong failures.** A 404 means that the service works, and a user who closes the page says nothing about it. If those counted, a healthy service would be cut off for everyone.
 - **Pitfall: a fallback inside the retry.** opossum's `fallback` turns a failure into a success, so a retry around it never tries again. The fallback belongs outside, around the whole call.
+
+**SSRF and `createSafeFetch`** (M4, safe fetch PR; first used in M12)
+- **What:** SSRF (server-side request forgery) means that someone gets our server to send a request to an address they chose. The server can reach what they can't, for example Redis or the users service, so they use it as a door into our network. `createSafeFetch` returns a `fetch` that calls only the origins on a list. ADR 0023.
+- **Gap it fills:** the `Origin` check and CORS protect requests that come *in*. This one protects requests that go *out*.
+- **Where:** `libs/http`, `createSafeFetch`, created once at startup. ESLint forbids plain `fetch` everywhere else in production code.
+- **Pitfall: redirects.** By default `fetch` follows a redirect without asking, so an allowed host can send us on to an internal address that was never checked. It even takes a custom header such as `x-api-key` along; only standard ones such as `Authorization` are removed. We refuse every redirect.
+- **Pitfall: comparing text instead of the origin.** `https://api.example.com@evil.com` starts with the allowed address, but the part before the `@` is only a user name, and the request goes to `evil.com`. Compare `new URL(...).origin`, exactly.
+- **Pitfall: the origin `"null"`.** `data:` and `file:` URLs have no real origin, and `new URL(...).origin` gives the *text* `"null"`. The typo `localhost:5000` (without `http://`) gives the same, so on the list it would allow every `data:` URL. `createSafeFetch` refuses such an entry at startup.
+- **Pitfall: user text in the path.** The list protects the origin only. With the id `../admin`, `/users/${id}` becomes `/admin`. Check the value with zod first (an id must be a UUID), and use `encodeURIComponent` for free text. Encoding alone is not enough, because it leaves `..` as it is.
+- **Pitfall: ESLint paths in a monorepo.** Nx starts ESLint inside each project, so `ignores: ['libs/http/src/...']` in the root config never matches. The path must start with `**/`, or the exception goes into the project's own config.
 
 **Node runtime: timeouts, graceful shutdown, crash handlers** (M4, Node runtime PR)
 - **What:** how long the HTTP server waits for a client (`keepAliveTimeout`, `headersTimeout`, `requestTimeout`), how a service stops on `SIGTERM`, and what it does after an error nobody caught.

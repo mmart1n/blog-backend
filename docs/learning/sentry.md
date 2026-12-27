@@ -362,8 +362,6 @@ variable through only when it is set (`SENTRY_DSN:` with no value).
 - **Alerts:** the rules from section 4, once there is a `prod`.
 - **Quota protection (M14):** spike protection, a DSN rate limit or `sampleRate`, if a Redis
   outage with fail-closed rate limits (M5) ever turns every request into a reported 503.
-- **The SSRF allowlist (M4):** once the gateway's outbound calls are limited to known hosts,
-  Sentry's ingest host must be on the list, or every report is blocked.
 
 ## 7. Pitfalls we hit
 

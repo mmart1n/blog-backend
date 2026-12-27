@@ -23,7 +23,7 @@ The logs (ADR 0016) record every error, and the traces (ADR 0019) show where a r
 - 5,000 errors a month is the budget. Sentry groups repeats into one issue, but each one counts. A client cannot spend it (client errors are 4xx, ADR 0013), but an outage can: once M5 adds fail-closed rate limits, every request during a Redis outage is a reported 503. Sentry's spike protection and a sample rate are the tools if that ever matters (M14).
 - An error is visible in Sentry only for 30 days, and only to the owner. The logs keep the full record.
 - Sentry shows the file and line of each frame, but not the code around it (no `ContextLines`, no source in the maps): open the file to see it.
-- The gateway now sends data to one outside host. The SSRF allowlist (ADR 0006, M4) must include it.
+- The gateway now sends data to one outside host. It is not on the SSRF allowlist: the SDK sends its requests itself, to the address in the DSN, which comes from our config (ADR 0023).
 - The DSN can only send events, not read them, but it is still kept out of the repo: anyone with it could fill the project with fake errors.
 - About 37 MB more in the gateway image, from the SDK's dependencies. No install scripts.
 - Production builds should upload their source maps to Sentry with a release name (M16), so the stack also links to the commit.
