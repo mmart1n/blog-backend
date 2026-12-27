@@ -17,6 +17,13 @@ const eslintConfig = [
     },
   },
   {
+    // Plain `fetch` is allowed here: this code runs only in tests, and calls our own local
+    // containers, for example Jaeger for its traces. The exception is not in the root config,
+    // because ESLint sees paths from inside this project, without the project's name.
+    files: ['**/*.ts'],
+    rules: { 'no-restricted-globals': 'off' },
+  },
+  {
     ignores: ['**/out-tsc'],
   },
 ];

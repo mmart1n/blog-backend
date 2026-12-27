@@ -8,6 +8,7 @@ What it provides, as M4 lands it:
 - **Localized error messages** in EN and BG, picked from `Accept-Language`.
 - **Validation**: a strict zod middleware for body, query and path parameters, and a JSON body size cap.
 - **Security middleware**: `helmet` headers, the trusted proxy hop count, the `Origin` check on writes, and the CORS allowlist.
+- **Outbound HTTP**: `createSafeFetch`, a `fetch` that only calls the origins on its list and refuses redirects (SSRF, ADR 0023).
 - **Node runtime**: HTTP server timeouts, graceful shutdown and crash handlers.
 
 The error codes and the problem response schema come from `@blog/contracts`; this library builds the responses. The correlation id on each error (`instance`) comes from `@blog/observability`.

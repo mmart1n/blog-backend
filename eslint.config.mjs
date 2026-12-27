@@ -78,4 +78,33 @@ export default [
     // without a word: the rule would be on and never report anything.
     settings: { 'import-x/extensions': ['.ts'] },
   },
+  {
+    files: ['**/*.ts'],
+    // Who may use plain `fetch`: the tests, which call their own local servers, and `safe-fetch.ts`,
+    // which wraps it.
+    //
+    // A path here must start with `**/`. Nx starts ESLint inside each project, so ESLint sees
+    // `src/lib/security/safe-fetch.ts`, and `libs/http/src/...` would never match.
+    ignores: ['**/*.spec.ts', '**/security/safe-fetch.ts'],
+    rules: {
+      // SSRF (ADR 0006): plain `fetch` calls any address, and follows redirects to any other. This
+      // rule is here because `createSafeFetch` protects nothing if someone forgets to use it.
+      //
+      // `checkGlobalObject` also catches `globalThis.fetch`. Not caught: `request` from `node:http`,
+      // and packages such as axios. Watch for those in the review.
+      'no-restricted-globals': [
+        'error',
+        {
+          globals: [
+            {
+              name: 'fetch',
+              message:
+                'Use createSafeFetch from @blog/http: it only calls allowed origins (SSRF).',
+            },
+          ],
+          checkGlobalObject: true,
+        },
+      ],
+    },
+  },
 ];
