@@ -110,6 +110,8 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** static analysis for bugs and bad patterns.
 - **Gap it fills:** the compiler checks types, not intent. ESLint enforces project rules the compiler cannot, for example that only `libs/config` reads `process.env`.
 - **Where:** `npm run lint`, and in CI.
+- **A rule worth knowing: `preserve-caught-error`** (on since ESLint 10). When you catch an error and throw a new one, pass the old one on: `new Error('...', { cause: error })`. Without it, the log shows only the new error, and what really went wrong is lost.
+- **Pitfall: `@eslint/js` must be installed separately.** It holds ESLint's recommended rules, and Nx's plugin needs it. ESLint 9 brought it along, ESLint 10 does not, and every Nx command then fails with `Cannot find module '@eslint/js'`. Nothing in our code imports it, so it looks unused in `package.json`: don't remove it.
 
 **eslint-plugin-import-x**
 - **What:** an ESLint plugin with rules about imports. We use one: `no-cycle`, which forbids circular imports (file A imports B, and B imports A, directly or through other files).
