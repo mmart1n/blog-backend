@@ -131,7 +131,7 @@ export class TooManyRequestsError extends AppError {
  * A category, like `NotFoundError`: the status is fixed and the code says what is down.
  * `RATE_LIMIT_UNAVAILABLE` now (fail closed: Redis is down, and an endpoint such as login must
  * not run without its limit, or brute force would be unlimited during the outage). Later an open
- * circuit breaker (M4, resilience) gets its own code.
+ * circuit breaker (M6, the first gRPC calls) gets its own code.
  *
  * `cause` is the error that made the dependency count as down (for example Redis's
  * `ClientOfflineError`). The client never sees it, but without it the log line would show a 503

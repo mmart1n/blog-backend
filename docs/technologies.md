@@ -344,6 +344,17 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** a response header, sent with `429 Too Many Requests` (and `503 Service Unavailable`), saying how many seconds to wait before trying again: `Retry-After: 42`.
 - **Gap it fills:** without it, a client can only guess, and the usual guess is to retry straight away, which adds load exactly when the server is refusing it. With it, the FE can show a countdown or disable the button, and well-behaved clients wait. Our own retry code (`libs/resilience`) respects it too.
 
+**Timeouts, retries and the circuit breaker (opossum)** (M4, resilience PR; first used in M6)
+- **What:** three protections around every call to another service. A timeout limits how long we wait, a retry tries again after a failure that can pass, and a circuit breaker stops calling a service that keeps failing. opossum is the breaker; the retry and the timeouts are our own code. ADR 0022, and a walkthrough in [learning/resilience.md](learning/resilience.md).
+- **Gap it fills:** without them, one slow service makes everyone who calls it slow, until the whole site hangs. The server timeouts in `libs/http` don't help here: they limit how long we wait for a *client*, not for another service.
+- **Where:** `libs/resilience`, `createProtectedDependency`, created once per dependency at startup.
+- **Pitfall: opossum's `timeout` doesn't stop the call.** It only stops the waiting; the call keeps running and holds its connection. Its `abortController` option does stop it, but all calls share one controller, so one slow call cancels the healthy ones. We switch both off and create a new `AbortSignal` for every try.
+- **Pitfall: a breaker that never opens.** It needs `volumeThreshold` calls inside its window before it decides anything. Calls per second × window in seconds must be clearly above that number in a quiet hour. Otherwise it stays closed through a full outage, and nothing warns you.
+- **Pitfall: a breaker created per request.** It starts empty every time, so it never opens either.
+- **Pitfall: retrying a write.** If the comment was saved and only the answer got lost, a retry saves it again. A test against a real HTTP server showed three saved copies. So a call is retried only when it is marked `idempotent`.
+- **Pitfall: counting the wrong failures.** A 404 means that the service works, and a user who closes the page says nothing about it. If those counted, a healthy service would be cut off for everyone.
+- **Pitfall: a fallback inside the retry.** opossum's `fallback` turns a failure into a success, so a retry around it never tries again. The fallback belongs outside, around the whole call.
+
 **Node runtime: timeouts, graceful shutdown, crash handlers** (M4, Node runtime PR)
 - **What:** how long the HTTP server waits for a client (`keepAliveTimeout`, `headersTimeout`, `requestTimeout`), how a service stops on `SIGTERM`, and what it does after an error nobody caught.
 - **Gap it fills:** Node's defaults are wrong for a service behind a proxy: an idle connection closed after 5s gives random `502`s, and `SIGTERM` cuts off the requests being answered.

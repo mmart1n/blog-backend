@@ -22,6 +22,9 @@
       "path": "./libs/redis"
     },
     {
+      "path": "./libs/resilience"
+    },
+    {
       "path": "./libs/integration-test-helpers"
     }
   ]
