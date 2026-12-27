@@ -4,8 +4,7 @@ Interview preparation: the problem first, then three patterns, each with a small
 write and run yourself, then how they fit together, then the library we use (opossum), then how
 this project uses it. Linked words are explained in the [glossary](glossary.md).
 
-> The opossum facts were checked by running opossum 10.0.0 on Node 24 (December 2026). Section 8 is
-> filled in at the end of PR 11, from the real code.
+> The opossum facts were checked by running opossum 10.0.0 on Node 24 (December 2026).
 
 ## 1. The problem: one slow service takes the others down
 
@@ -734,14 +733,95 @@ For gRPC the idea is the same, with a deadline per call instead of a signal.
 
 ## 8. How this project uses it
 
-To be filled in with PR 11, once its plan is agreed. In short, from the M4 plan:
+All of it is in `libs/resilience`, in three files. The reasons for each choice are in
+[ADR 0022](../decisions/0022-resilience.md).
 
-- `libs/resilience` holds the shared pieces: a breaker factory on top of opossum, a retry with
-  backoff and full jitter, and timeouts, so every service protects its calls the same way.
-- The first real users are the gRPC calls from M6 (gateway to blog and users, blog to users) and
-  the SSRF-safe `fetch` from PR 12.
-- Its errors become our own `AppError`s: an open breaker or a timeout is a `503` with a stable
-  code, and it is reported to Sentry only when it means something is really broken.
+| File | Its job | What it doesn't know |
+|---|---|---|
+| `retry.ts` | Try again, and wait in between | What a breaker or a timeout is |
+| `circuit-breaker.ts` | Count failures, and refuse calls while the service is down (opossum) | That there are retries |
+| `protected-dependency.ts` | Put the two together, and add the time limits | What is being called: HTTP, gRPC, ... |
+
+A service uses only the third one. It creates one object per dependency, once, at startup, and sends
+every call through it:
+
+```ts
+const users = createProtectedDependency({ name: 'users', logger, isRetryable });
+
+const names = await users.execute(
+  (signal) => getAuthorNames(ids, signal), // the call itself. It must use the signal
+  { idempotent: true }, // safe to repeat, so it may be retried
+);
+```
+
+### One call through all three files
+
+```
+users.execute(work, { idempotent: true })
+  │
+  ▼
+protected-dependency.ts   starts the deadline: 2.5 s for everything together
+  │
+  ▼
+retry.ts                  starts a try ◄─────────────────────────────┐
+  │                                                                  │
+  ▼                                                                  │
+protected-dependency.ts   oneAttempt(): a new 1 s timeout,           │
+  │                       for this try only                          │
+  ▼                                                                  │
+circuit-breaker.ts        open?   → CircuitOpenError, no call made   │
+  │                       closed? → go on                            │
+  ▼                                                                  │
+work(signal)              the real call, for example fetch           │
+  │                                                                  │
+  ├─ it worked → the breaker counts a success, you get the result    │
+  │                                                                  │
+  └─ it failed → the breaker counts a failure                        │
+       │                                                             │
+       ▼                                                             │
+     retry.ts             may it try again?                          │
+       ├─ yes → log it, wait a random moment ────────────────────────┘
+       └─ no  → you get the error
+```
+
+`protected-dependency.ts` appears twice, and this is the part that is hard to see in the code: it
+calls `retry`, and gives it the function `oneAttempt` as an argument. `retry` then calls that function
+once per try. So everything written inside `oneAttempt` is new on each try, and everything outside it
+exists once per call.
+
+The answer to "may it try again?" is no when:
+
+- the call was not marked `idempotent`, or this was the 3rd try,
+- `isRetryable` says that the error will not pass by itself (a 400),
+- the breaker refused the call, because it will still refuse it 100 ms later,
+- the service asked for a longer wait than 1 s,
+- the user left, or the 2.5 s are over.
+
+### The same call with times
+
+The first try hangs, the second one works:
+
+| Time | What happens | File |
+|---|---|---|
+| 0 ms | The deadline starts, then try 1 with its own 1 s timeout | `protected-dependency.ts` |
+| 1,000 ms | The timeout of try 1 fires and cancels the call. One failure is counted | `circuit-breaker.ts` |
+| 1,000 ms | A timeout can pass, so it waits a random time up to 100 ms, say 50 ms | `retry.ts` |
+| 1,050 ms | Try 2 starts, with a new 1 s timeout | `protected-dependency.ts` |
+| 1,080 ms | The answer is here. One success is counted, and the caller gets the result | `circuit-breaker.ts` |
+
+If the service hangs on every try, the third one starts after a bit more than 2 s and doesn't get its
+full second: the deadline ends everything at 2.5 s.
+
+The breaker counts **tries**, not calls. When users is down, one call with 3 tries is 3 failures, so
+the 10 failures that open it are reached during the 4th call.
+
+### What it doesn't do yet
+
+- **Nothing uses it yet.** The first calls are the gRPC calls in M6 (gateway to blog and users, blog
+  to users).
+- **Its errors are not API errors yet.** M6 turns an open breaker or a timeout into a `503` with its
+  own code, or into a fallback such as "Unknown author".
+- **No bulkhead.** Choosing the limit needs real traffic numbers.
 
 ## 9. Interview questions
 
