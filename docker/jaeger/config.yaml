@@ -1,0 +1,98 @@
+# Jaeger's own config (ADR 0020). Jaeger v2 is an OpenTelemetry Collector with Jaeger's storage
+# and UI added, so this is a Collector config: `receivers` take spans in, `processors` change or
+# drop them, `exporters` send them on, `extensions` are parts outside that flow (here the storage
+# and the UI), and `service` turns them on. Defining a part below does nothing until `service`
+# lists it.
+#
+# Passing `--config` replaces Jaeger's built-in config; it is not merged with it. That is why the
+# receiver, the storage and the UI are all declared here, not only the sampler.
+#
+# Beware: `jaeger validate` checks the shape, not every name. A misspelled block under a policy
+# (`probalistic:` instead of `probabilistic:`) passes, and the policy then runs with no settings:
+# for `probabilistic` that means 0%, so every normal trace silently disappears. The integration
+# tests in libs/observability catch this.
+service:
+  # Storage first: the UI reads from it, so it must exist when the UI starts.
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    # The path every span takes: in over OTLP, through the sampler, into storage. Only traces;
+    # we send no metrics or logs to Jaeger, so there are no pipelines for them.
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling]
+      exporters: [jaeger_storage_exporter]
+
+extensions:
+  jaeger_storage:
+    backends:
+      # `memstore` is our own name for this storage. It appears three times: here, in
+      # `jaeger_query` (where the UI reads) and in the exporter (where spans are written).
+      memstore:
+        # Spans live in RAM only, so restarting the container empties Jaeger. Fine for local
+        # debugging. `max_traces` caps the memory: past 100,000 traces the oldest are dropped,
+        # instead of the container growing until Docker runs out of memory.
+        memory:
+          max_traces: 100000
+  # The UI and its API on port 16686 (the default, so no port is set).
+  jaeger_query:
+    storage:
+      traces: memstore
+
+receivers:
+  otlp:
+    protocols:
+      # OTLP over HTTP only, the protocol our SDK uses. No `grpc:` block, so port 4317 is not
+      # opened at all.
+      http:
+        # `0.0.0.0` means "every network interface of the container". The default, `localhost`,
+        # would accept spans only from inside the Jaeger container itself, so neither a service
+        # on the Mac (through the published port) nor the gateway container could send any.
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Tail sampling: decide per whole trace, after it has finished, whether to keep it. The other
+  # kind, head sampling, decides in the service when a request starts, before anyone knows whether
+  # it will fail or be slow. So the gateway's SDK keeps sending 100% of its spans, and the choice
+  # is made here, where all spans of a trace come together.
+  tail_sampling:
+    # Spans of one trace arrive over a few seconds (each service sends in batches). Jaeger holds
+    # them in memory and decides at the latest 5 s after the first span of the trace arrived.
+    decision_wait: 5s
+    # ...or 1 s after the root span (the request's top span, our `GET`) arrived, if that comes
+    # first. The root span ends last, so by then the trace is almost always complete, and it
+    # shows up in the UI sooner. The 1 s covers child spans still in flight from other services.
+    decision_wait_after_root_received: 1s
+    # A trace is kept if ANY policy says keep. A fast, successful request matches neither `errors`
+    # nor `slow`, so only `share-of-the-rest` can keep it.
+    policies:
+      # Server failures. On purpose the HTTP status, not the span status `ERROR`: the Express
+      # instrumentation marks a middleware span ERROR whenever it calls `next(err)`, which our
+      # 404, 400 and 401 responses all do, and a Redis span is ERROR on a harmless `NOSCRIPT`
+      # retry. With the span status, a bot scanning 10,000 random URLs would keep 10,000 traces.
+      # 4xx are the caller's mistakes, so they are sampled like any other normal request.
+      - name: errors
+        type: numeric_attribute
+        numeric_attribute:
+          key: http.response.status_code
+          min_value: 500
+          max_value: 599
+      # Slow requests: the whole trace, root span start to end, took longer than 500 ms.
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 500
+      # A share of everything else, so we still see what a normal request looks like. Chosen by
+      # hashing the trace id, so every span of a trace gets the same answer. `${env:...:-100}`
+      # reads the variable when Jaeger starts, with 100 if it is unset. Compose sets it: 100 for
+      # `npm run dev` (see every request while debugging), 10 for `npm run stack` (prod-like).
+      # It is quoted so YAML treats it as text for Jaeger to replace; a non-number stops Jaeger
+      # at startup with a clear error.
+      - name: share-of-the-rest
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: '${env:TRACE_SAMPLE_PERCENT:-100}'
+
+exporters:
+  # Writes the kept traces into the storage the UI reads.
+  jaeger_storage_exporter:
+    trace_storage: memstore

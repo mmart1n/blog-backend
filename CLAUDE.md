@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010).
+Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010). M4 done (shared foundations: errors, validation, edge security, rate limiting, Node runtime, observability, resilience, safe fetch; ADR 0012 to 0023). Next: M5, auth.
 
 ## Product scope (do not expand without asking)
 The goal is to show each production technology once, with the bare minimum of features (ADR 0005).
@@ -14,7 +14,7 @@ The goal is to show each production technology once, with the bare minimum of fe
 - The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
-TypeScript, Express, Nx, npm, Vitest, Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
+TypeScript, Express, Nx, npm, Vitest, pino (logs), OpenTelemetry + Jaeger (traces), Sentry (errors, hosted free plan), Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
 
 ## Architecture
 Services (Express), each in `apps/<name>` (ADR 0005):
@@ -29,7 +29,7 @@ Services (Express), each in `apps/<name>` (ADR 0005):
 
 Lambda, in `apps/lambda-image-processor`: S3 upload to WebP variants.
 
-Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (circuit breaker, retry with backoff and jitter, timeouts), `auth`, `config` (typed env via zod, the only place `process.env` is read), `testing` (Testcontainers helpers).
+Shared code in `libs/`: `contracts` (event schemas, DTOs, pagination types), `proto` (gRPC), `observability` (pino, OpenTelemetry, Sentry, correlation id), `resilience` (`createProtectedDependency`: deadline, retry with backoff and jitter, circuit breaker and a timeout per try around every call to one dependency; created once at startup, retries only calls marked `idempotent`; ADR 0022), `redis` (the shared node-redis client factory: unconnected, logs instead of throwing, fails fast while offline), `auth`, `config` (typed env via zod, the only place `process.env` is read), `http` (shared Express pieces: `AppError`, the problem+json error middleware, the 404 handler, `Accept-Language` negotiation, `parseRequest` for zod validation, `toPageResponse` and the cursor helpers, the CSRF `Origin` check, `createSafeFetch` for outbound HTTP, server timeouts and graceful shutdown), `integration-test-helpers` (Testcontainers helpers shared by the `*.integration.spec.ts` files, which stay beside their code; test-only, tagged `type:testing`, imports none of our libs). A helper for one lib's unit tests that needs no Docker stays in that lib's own `testing` entry point (`@blog/observability/testing`).
 
 Communication rules:
 - Client to gateway: REST only, under `/api/v1`. FE and API share one origin: the proxy serves Angular at `/` and forwards `/api/*` to the gateway unchanged. Probes (`/health/live`, `/health/ready`) stay outside `/api`. CORS allowlist from config, empty by default.
@@ -42,7 +42,7 @@ Communication rules:
 Parity: the same containers and env var names run locally and in prod; only endpoints and secrets differ. For now everything runs locally, with no cloud spend. Where the demo is hosted is decided at the start of M14; the public base URL is an env var until then. AWS stays the deploy-ready target (via Terraform, deferred). Two AWS environments only: `dev` and `prod`.
 
 ## API conventions (the FE relies on these)
-- Errors are RFC 9457 `problem+json` with stable error codes.
+- Errors are RFC 9457 `problem+json` with stable error codes (ADR 0012, codes listed in `docs/errors.md`).
 - Posts use page pagination: `{data, meta:{page,pageSize,totalItems,totalPages}}`. Comments use opaque cursors: `{data, meta:{nextCursor,hasMore}}`.
 - Post responses include `slug` and an `seo` block (title, description, canonicalUrl, ogImage, locale, alternates). There is a sitemap data endpoint. Old slugs resolve to the current one so the SSR server can 301 (relative path only).
 - Comments carry `editedAt` and `author` (`null` when the account was deleted).
@@ -60,7 +60,7 @@ Parity: the same containers and env var names run locally and in prod; only endp
 - The session store keeps a set of session ids per user, for log out everywhere, password change and account deletion. Deleting an account needs the password again.
 
 ## Security rules
-The full policy, with rate limits and the milestone for each rule, is ADR 0006. In short: CSRF via the cookie scheme plus an `Origin` check on every write, login included. SSRF: outbound calls only to allowlisted hosts, never fetch a user-supplied URL. SQLi: Prisma only, no raw unsafe queries (ESLint rule). XSS: post HTML and translated output sanitized with an allowlist, comments plain text. Strict zod schemas reject unknown fields. Uploads: presigned POST size limit, magic bytes, pixel limit, metadata stripped. `helmet`, Redis rate limiting keyed by a correctly trusted client IP. Logs and Sentry redact secrets. The BE sets no cookies beyond the two auth cookies (both strictly necessary, so no consent needed). Secrets never in the repo: `.env.example` is committed, `.env` is not. The repo is public, so assume everything committed is world-readable.
+The full policy, with rate limits and the milestone for each rule, is ADR 0006. In short: CSRF via the cookie scheme plus an `Origin` check on every write, login included. SSRF: outbound HTTP only through `createSafeFetch` (`libs/http`, ADR 0023; plain `fetch` fails lint outside tests), never fetch a user-supplied URL, and validate, then `encodeURIComponent`, any user text in a path. SQLi: Prisma only, no raw unsafe queries (ESLint rule, comes with Prisma in M6). XSS: post HTML and translated output sanitized with an allowlist, comments plain text. Strict zod schemas reject unknown fields. Uploads: presigned POST size limit, magic bytes, pixel limit, metadata stripped. `helmet`, Redis rate limiting keyed by a correctly trusted client IP. Logs and Sentry redact secrets. The BE sets no cookies beyond the two auth cookies (both strictly necessary, so no consent needed). Secrets never in the repo: `.env.example` is committed, `.env` is not. The repo is public, so assume everything committed is world-readable.
 
 ## Branching and CI
 - Long-lived: `main` (prod) and `development` (dev). Never commit to either directly.
@@ -69,14 +69,14 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Urgent production fixes go on `hotfix/*`, branched from `main`, with a PR into `main`. After it merges, back-merge with a PR from `main` into `development` (ADR 0007).
 - Only `development` and `hotfix/*` may open PRs into `main`, and not from forks (`pr-source` check in CI).
 - PR titles must be Conventional Commits (checked in CI).
-- PR feature to development runs: ESLint, `nx affected` tests, coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
+- PR feature to development runs: ESLint, `nx affected` tests, `nx affected` integration tests (own `integration` job, Testcontainers), coverage gate (80% on new code), CodeQL, Trivy (service images and Dockerfiles; also weekly).
 - PR development to main is the release PR. It also runs the Sonar quality gate (the Free plan only covers `main`).
 - Rulesets on both long-lived branches: PR required, required checks, conversations resolved, CODEOWNERS review required. The owner is the only bypass actor, for PRs only. No collaborators are added. Fork PRs get no secrets.
 - Conventional Commits. Squash-merge feature PRs. Release, hotfix and back-merge PRs use a merge commit (ADR 0004, ADR 0007).
 - Merged feature branches are deleted automatically on GitHub only. Claude never deletes local branches; the owner cleans those up. Never reuse a merged branch name.
 
 ## Conventions
-- Relative imports use `.ts` extensions (Node runs source directly in dev; `tsc` rewrites them on build). `erasableSyntaxOnly` is on, so no `enum` or parameter properties.
+- Relative imports use `.ts` extensions (Node runs source directly in dev; `tsc` rewrites them on build). `erasableSyntaxOnly` is on, so no `enum` or parameter properties. No circular imports, between libs or between files of one lib (ESLint); if two files need each other, move the shared part into a third.
 - TypeScript strict. No `any` without a comment explaining why.
 - Service layering: `routes, controller, service, repository`. Controllers hold no business logic.
 - Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).
@@ -84,16 +84,20 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
 - Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
 - Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.
-- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors, using the shared helpers from M4.
+- Every service shuts down gracefully on `SIGTERM` and exits on unhandled errors. Its `main.ts` starts error reporting right after creating the logger (`startErrorReporting` from `@blog/observability/error-reporting`, only when `SENTRY_DSN` is set), then calls `registerCrashHandlers` (`libs/observability`) with that reporter, then `setServerTimeouts` and `createShutdown` (`libs/http`), with everything it must close in `resources`, the reporter included. The app's `errorHandler` gets the reporter's `report` as `reportError`, so every 5xx is reported (ADR 0016, ADR 0021, `docs/node-runtime.md`).
 - Comment generously: the owner is learning from this code. Explain why the code does what it does, name the pattern or attack it handles (for example "transactional outbox", "login CSRF"), and note what would go wrong without it. Don't narrate what each line obviously does. Tests also say in a comment what behaviour they protect.
 - Tests: unit tests beside the code (`*.spec.ts`), integration tests with Testcontainers.
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
-- Start / stop local infra (Postgres, Redis, Floci, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`). Wipe data: `docker compose down --volumes`
+- Start / stop local infra (Postgres, Redis, Floci, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`). Wipe data: `docker compose down --volumes`
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
-- Test affected / all: `npm run test:affected` / `npm test`
+- Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)
+- See traces: Jaeger UI at http://localhost:16686 (started by `infra:up`). Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`.env.example` sets it). Find one request with Search, Tags `blog.correlation_id=<its X-Request-Id>` (ADR 0019). A trace appears 1 to 6 s after the request. Jaeger keeps every 5xx, every trace over 500 ms and `TRACE_SAMPLE_PERCENT` of the rest: 100 with `npm run dev`, 10 with `npm run stack` (tail sampling, `docker/jaeger/config.yaml`, ADR 0020). After editing that file: `docker compose restart jaeger`
+- See errors: Sentry (sentry.io, EU region, the owner's account), on only when `SENTRY_DSN` is set in `.env` (from the Sentry project's Client Keys; never commit it). Every 5xx and every crash is reported, never a 4xx; find one request's error by the tag `correlationId=<its X-Request-Id>` (ADR 0021). Tests and CI run without a DSN
+- Test affected / all: `npm run test:affected` / `npm test` (unit tests only, no Docker needed)
+- Integration tests against real services in Docker (Testcontainers; needs Docker running): `npm run test:integration`, or one project with `npx nx test-integration <name>` (`redis`, `gateway`, `observability`, `resilience`; the last one needs no Docker). Files end in `.integration.spec.ts` and run with the project's `vitest.integration.config.mts` (`test-integration` target)
 - Lint: `npm run lint` (format check: `npm run format:check`)
 - Coverage: `npm run coverage`. CI fails a PR if under 80% of its changed lines are covered (`diff-cover`; settings in `vitest.shared.mts`).
 - Migration create / apply: `TBD`
@@ -101,7 +105,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Generate proto / OpenAPI: `TBD`
 - Typecheck / build one project: `npx nx typecheck <name>` / `npx nx build <name>`
 - Build image for one service: `npm run image:<name>` (for example `image:gateway`; Dockerfile in `apps/<name>/`, ADR 0010)
-- Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`)
+- Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`). It points the proxy at the gateway container; before `npx nx serve` afterwards, run `npm run infra:up` to point it back at your machine. Otherwise `https://localhost` still reaches the container's old code, or answers 502 once that container is stopped (`npm run dev` runs `infra:up` itself)
 
 ## Milestones
 M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.
@@ -110,11 +114,12 @@ M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + H
 - Plan first for anything beyond one file. Wait for approval on structural changes.
 - One milestone item is one small PR on its own branch. Do not bundle.
 - Before starting a PR's work, Claude opens its issue with `gh issue create` (Context, Scope, Out of scope, Done when) in the current milestone, after the owner approved the plan. This is a standing permission for issues only.
-- Claude pushes branches only when asked. The owner opens and merges PRs. Never `gh pr create` or merge unless told. Never touch `main` or `development` directly.
+- Claude pushes branches only when asked. When a PR's work is done and checked, Claude asks whether to open the PR, and opens it (`gh pr create`) only after the owner says yes. Title in Conventional Commits; body follows the PR template (`Closes #N`, Summary, How it was tested). The owner reviews and merges: Claude never merges. Never touch `main` or `development` directly.
 - Do not commit unless asked.
 - Never add a dependency, service, queue or AWS resource outside the current milestone without asking. Budget is tight, so state the cost of anything that adds an AWS resource.
 - Keep this file and the Commands section current in the same PR that changes them.
 - A PR that introduces a technology also adds its entry to `docs/technologies.md`: what it does, the gap it fills next to the other tools, and where it is used.
+- A PR that changes an app's startup, request path or shutdown also updates `docs/lifecycle/<app>.md`: short tables in execution order, describing only the current code, never how it got there.
 - Run lint and affected tests before saying work is done. Report failures as they are.
 - Do not delete or overwrite files, volumes or migrations without showing the target first.
 - Prefer the simplest thing that is still production-grade, and say so when something is over-engineered.

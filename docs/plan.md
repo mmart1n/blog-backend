@@ -37,16 +37,16 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M3 | Compose: Postgres, Redis, Floci, HTTPS proxy with `/api` routing, one-command start with restart on save. Non-root images pinned by digest, Trivy in CI, Dependabot for `docker` |
 | M4 | Shared foundations: logging with redaction, tracing, Sentry with scrubbing, `problem+json`, retry and breaker, pagination types, i18n errors, security middleware (`helmet`, `trust proxy`, `Origin` check, strict zod, body limits, rate limiting, SSRF allowlist). Node runtime: shared graceful-shutdown helper (readiness to 503, drain HTTP/gRPC/WebSocket, finish in-flight messages, close Prisma and Redis, forced exit after a deadline), HTTP server timeouts (`keepAliveTimeout` above the proxy's idle timeout, `headersTimeout`, `requestTimeout`), crash handlers (`unhandledRejection` and `uncaughtException`: log, report to Sentry, exit) |
 | M5 | Auth: Cognito register/confirm/login/logout, `__Host-` cookies rotated on login, Redis session with per-user session set, CSRF, heartbeat, roles, change/forgot/reset password, log out everywhere |
-| M6 | Users service and gRPC: profiles, `locale`, gateway to `users` over gRPC, access-token forwarding and verification, circuit breaker. First Prisma schema: migrations run as their own step before the service starts, never inside app startup |
+| M6 | Users service and gRPC: profiles, `locale`, gateway to `users` over gRPC, access-token forwarding and verification, circuit breaker. First Prisma schema: migrations run as their own step before the service starts, never inside app startup. ESLint rule against raw unsafe SQL, in the PR that installs Prisma (version in open items) |
 | M7 | Blog service, posts: HTML sanitization, page pagination, slugs with history and 301, SEO block, sitemap data, OpenAPI/Swagger. HTTP caching for public reads (`ETag`, `Cache-Control`). Seed script (`npm run seed`: demo admin and user accounts, demo posts). Breaking-change check on `openapi.json` in CI (`oasdiff`) |
 | M8 | Cover image: presigned POST, image Lambda (magic bytes, pixel limit, metadata strip, WebP variants), CDN |
 | M9 | Comments in `blog`: Postgres, cursor pagination, author edit and delete, admin delete, moderation, author names from `users` over gRPC with fallback, events |
 | M10 | Outbox, `worker` service, search indexing, OpenSearch |
-| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs |
+| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs. Decide the BE i18n library here, in an ADR (likely i18next with key extraction): emails are the first free text to translate. Error titles stay a typed table keyed by code (#77) |
 | M12 | Translation in `blog`: DynamoDB cache, access rules and limits, output sanitization. Feature flags (see below) |
 | M13 | WebSocket notifications |
-| M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics |
-| M15 | Kubernetes packaging, validated on `kind` |
+| M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics. CAPTCHA on register, login, forgot password and new comments (provider in open items) |
+| M15 | Kubernetes packaging, validated on `kind`. Memory: every container gets a limit, sized from the M14 load tests, and Node starts with `--max-old-space-size-percentage=75`, so a leak ends in a readable "heap out of memory" error (exit 134) before Linux kills the container silently (exit 137). The other 25% is for buffers and Node itself, which the flag does not count. Check that the percentage follows the container's limit, not the machine's memory |
 | M16 | Deploy to AWS and Terraform contract (deferred) |
 
 ## Feature flags (M12)
@@ -60,9 +60,11 @@ Runtime switches the admin can flip without a redeploy, to show the kill-switch 
 ## Open items
 - Cognito code delivery locally (sign-up confirmation and password reset, M5), and Lambda on `nodejs24.x` in Floci (M8). Both are noted in ADR 0003.
 - Whether `__Host-` cookies work on `http://localhost` (M5).
+- Prisma 7 or 8, in an ADR (M6). Version 8 came out on 22 December 2026 as a redesign: new packages, no `schema.prisma`, and a different way to write raw SQL. Version 7 gets fixes until 22 June 2028. `npm install prisma` without a version installs 8.
 - Whether Cognito already removes unconfirmed users, before building the purge job (M11).
 - Source of the EN and BG word lists for moderation (M9).
 - OpenFeature SDK or own code for feature flags (M12).
 - Whether Sonar's AI review feature is free (confirm before relying on it).
 - Production translation provider (LibreTranslate is used until then).
-- Hosting at M14: self-hosted from the Mac through a Cloudflare Tunnel (outbound-only, no open ports, home IP hidden, real domain with a publicly trusted certificate in front of the nginx edge, free but needs a domain on Cloudflare) or AWS (CloudFront + ALB, about 16–20 USD a month for the ALB). The trusted proxy hop count follows the choice.
+- Hosting at M14: self-hosted from the Mac through a Cloudflare Tunnel (outbound-only, no open ports, home IP hidden, real domain with a publicly trusted certificate in front of the nginx edge, free but needs a domain on Cloudflare) or AWS (CloudFront + ALB, about 16–20 USD a month for the ALB). The trusted proxy hop count follows the choice. The chosen edge must also set `Strict-Transport-Security`, because the gateway does not send it (ADR 0015).
+- CAPTCHA provider at M14, in an ADR: Google reCAPTCHA or Cloudflare Turnstile. Both are free at our scale and their keys are tied to the domain, so the choice follows hosting. reCAPTCHA sets Google tracking cookies, which in the EU likely needs a consent banner and would break the rule that the site sets no cookies beyond the two auth cookies; Turnstile sets none and fits a Cloudflare Tunnel.

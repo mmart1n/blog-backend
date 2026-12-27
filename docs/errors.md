@@ -1,0 +1,125 @@
+# Error codes
+
+Every error from the API is an RFC 9457 `application/problem+json` body with a stable `code` (ADR 0012):
+
+```json
+{
+  "type": "https://github.com/mmart1n/blog-backend/blob/main/docs/errors.md#route_not_found",
+  "title": "Route not found",
+  "status": 404,
+  "code": "ROUTE_NOT_FOUND",
+  "instance": "urn:uuid:0199a8f2-7c41-7e3a-9b1d-4f6e2a8c5d10"
+}
+```
+
+- **`code`** is what clients branch on. It never changes once released; new codes are only added. `title` and `detail` are for people and get translated, so never compare them in code.
+- **`type`** links to the code's section on this page.
+- **`instance`** is the request's correlation id, also sent as the `X-Request-Id` header. Quote it when reporting a problem: it finds every log line of that request.
+
+The codes are defined in `libs/contracts/src/lib/errors/error-code.ts`. Adding one means adding its section here, with a heading that is exactly the code: GitHub turns `## SOME_CODE` into the anchor `#some_code`, which is where `type` points.
+
+## Language
+
+`title` comes in the language the request asks for with `Accept-Language`: `en` or `bg`, anything else gets `en`. The response says which one it got in `Content-Language`, and sends `Vary: Accept-Language` so caches keep one copy per language. `code`, `type` and `instance` are the same in every language.
+
+For the FE:
+- **Send the UI's language as `Accept-Language` on every API request** (one HTTP interceptor). The browser's own header follows the browser or OS settings, not the language picked on the site, so without this a Bulgarian browser showing the English UI gets Bulgarian errors.
+- **Show your own text per `code`,** translated with the rest of the UI. The `title` is a fallback for codes the FE does not know yet and for other API clients.
+
+## ROUTE_NOT_FOUND
+
+**Status:** 404
+
+No route matches the method and path of the request. Check the URL, the `/api/v1` prefix and the HTTP method. This is not the code for a missing resource on an existing route (for example a post that does not exist): those get their own codes.
+
+## INTERNAL_ERROR
+
+**Status:** 500
+
+Something failed on the server that the client could not have caused or fixed. The response has no `detail`, on purpose: the real error can contain internal details (queries, file paths, hostnames), so it is only logged on the server, on the request's log line. Retrying later may work. If it keeps happening, report the `instance` value.
+
+## VALIDATION_FAILED
+
+**Status:** 400
+
+A body, query or path value broke the endpoint's rules: a field is missing, has the wrong type, is out of range, or is not accepted at all. The response lists every problem at once in `errors`, one entry per field:
+
+```json
+"errors": [
+  { "in": "body", "pointer": "#/title", "code": "too_small", "detail": "Too small: expected string to have >=3 characters" },
+  { "in": "body", "pointer": "#/role", "code": "unrecognized_keys", "detail": "Unrecognized key: \"role\"" }
+]
+```
+
+- **`in`**: which part of the request, `body`, `query` or `params`.
+- **`pointer`**: a JSON Pointer (RFC 6901) to the field, as a URI fragment. `#/tags/0` is the first item of `tags`, and `#` alone is the whole part (for example a missing body). A `/` inside a field name is written `~1`, and a `~` is written `~0`.
+- **`code`**: the kind of problem, from the validation library (zod): `invalid_type`, `too_small`, `too_big`, `invalid_format`, `unrecognized_keys` and others. New kinds may appear, so handle unknown ones with a generic message.
+- **`detail`**: a message for people, in the request's language.
+
+Unknown fields are always refused (`unrecognized_keys`), so a request cannot set fields the endpoint does not expect, such as `role`. Fix the listed fields and send the request again.
+
+A pagination cursor that was changed or made up is reported here too, as one entry `{ "in": "query", "pointer": "#/cursor", "code": "custom" }`. Drop the cursor and load the list from the start.
+
+## MALFORMED_JSON
+
+**Status:** 400
+
+The body was sent as `application/json` but is not valid JSON: a missing quote, a trailing comma, an unquoted value. Nothing in it was read. The response does not repeat the body or the parser's message.
+
+## PAYLOAD_TOO_LARGE
+
+**Status:** 413
+
+The body is larger than the API accepts (100 KB for JSON). The server stops reading at the limit, so nothing in it was processed. Send a smaller body.
+
+## UNSUPPORTED_CONTENT_ENCODING
+
+**Status:** 415
+
+The `Content-Encoding` header names a compression the server cannot undo, such as `Content-Encoding: bogus`. Only `gzip`, `deflate`, `br` and `identity` are accepted. Nothing in the body was read. Send it uncompressed (leave the header out) or with one of those.
+
+## UNSUPPORTED_CHARSET
+
+**Status:** 415
+
+The `charset` in `Content-Type` is one the server cannot decode, such as `application/json; charset=bogus`. Nothing in the body was read. Send the body as UTF-8, or leave `charset` out, which means UTF-8 for JSON.
+
+## BAD_REQUEST
+
+**Status:** 400 (or another 4xx, if the server's body parser chose one)
+
+The body could not be read for a reason that has no code of its own: the connection dropped before the body was complete, the body was shorter or longer than its `Content-Length`, or a body marked `Content-Encoding: gzip` did not unpack. Nothing in it was processed. The response has no `detail`, because the parser's message is in English and describes internals. Check how the request is built and send it again.
+
+## MALFORMED_URL
+
+**Status:** 400
+
+A value in the URL path has a broken `%` escape and cannot be decoded, such as `/api/v1/posts/%E0%A4%A` (the last escape is missing a digit). Nothing was processed. The response has no `detail`, because the server's message repeats the raw value. Encode every value put into a path with `encodeURIComponent` and send the request again.
+
+## ORIGIN_NOT_ALLOWED
+
+**Status:** 403
+
+A write (`POST`, `PUT`, `PATCH`, `DELETE`) did not come from an allowed site. Every write must carry an `Origin` header naming the site's own address or one of the configured CORS origins; a missing header is refused too. This is the defence against cross-site request forgery (CSRF): another site cannot make a visitor's browser change anything here. Reads (`GET`) are not affected. Nothing was changed.
+
+Browsers add the header by themselves, so the site's own pages never get this error. Tools such as Postman and curl do not: add `Origin: https://localhost` (locally) to their writes.
+
+## RATE_LIMITED
+
+**Status:** 429
+
+Too many requests in a short time. Each group of endpoints has its own limit (ADR 0006): for example 300 requests a minute for most of the API, far fewer for login. The limit is counted per user, or per IP address for visitors who are not logged in. The request was not processed.
+
+The response says when to try again:
+- **`Retry-After`**: the number of seconds to wait. After that, the same request works again.
+- **`RateLimit`** and **`RateLimit-Policy`**: how much of the limit is left, and which limit this is (the IETF draft format).
+
+For the FE: show "Too many attempts, try again in N seconds" with N from `Retry-After`, and do not retry before then. Retrying sooner only counts against the limit again.
+
+## RATE_LIMIT_UNAVAILABLE
+
+**Status:** 503
+
+The server cannot check the rate limit right now, and this endpoint refuses rather than run without one. Only endpoints that would be dangerous without a limit do this: login, registration, password reset and new translations. Everything else keeps working during the outage. Nothing was processed, so sending the same request again is safe.
+
+For the FE: show "This is unavailable right now, try again in a moment". The cause is on the server side, so there is nothing for the user to fix.

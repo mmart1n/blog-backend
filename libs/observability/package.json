@@ -1,0 +1,68 @@
+{
+  "name": "@blog/observability",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@blog/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@blog/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
+    },
+    "./tracing": {
+      "@blog/source": "./src/tracing.ts",
+      "types": "./dist/tracing.d.ts",
+      "import": "./dist/tracing.js",
+      "default": "./dist/tracing.js"
+    },
+    "./error-reporting": {
+      "@blog/source": "./src/error-reporting.ts",
+      "types": "./dist/error-reporting.d.ts",
+      "import": "./dist/error-reporting.js",
+      "default": "./dist/error-reporting.js"
+    }
+  },
+  "nx": {
+    "name": "observability",
+    "tags": [
+      "type:lib"
+    ],
+    "targets": {
+      "test-integration": {
+        "command": "vitest run --config vitest.integration.config.mts",
+        "options": {
+          "cwd": "{projectRoot}"
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@opentelemetry/api": "~1.10.0",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.303.0",
+    "@opentelemetry/instrumentation-express": "^0.75.0",
+    "@opentelemetry/instrumentation-http": "^0.303.0",
+    "@opentelemetry/instrumentation-redis": "^0.75.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
+    "@sentry/node": "^11.29.0",
+    "import-in-the-middle": "^3.7.2",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/resources": "3.2.0"
+  }
+}

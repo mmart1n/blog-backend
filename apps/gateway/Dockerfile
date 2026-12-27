@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Production image for the gateway. Build from the repo root (the build context must contain the
-# workspace root and libs/config):
+# workspace root and the libs the gateway uses):
 #   npm run image:gateway
 #
 # Multi-stage build: tools that are only needed to BUILD (TypeScript, Nx, dev dependencies, npm
@@ -15,7 +15,7 @@
 # (Prisma's engines from M6) match the runtime's C library.
 
 # ---- base: the build image, written once and shared by the two build stages --------------
-FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS base
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS base
 
 # ---- build: install everything, compile TypeScript to JavaScript --------------------------
 FROM base AS build
@@ -26,6 +26,10 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/http/package.json libs/http/
+COPY libs/observability/package.json libs/observability/
+COPY libs/redis/package.json libs/redis/
 # --ignore-scripts: npm would otherwise run every dependency's install scripts (preinstall,
 # postinstall) during the build. That is how npm supply-chain worms such as Shai-Hulud (2025)
 # spread: one compromised package runs code on every machine that installs it. Nothing here
@@ -35,9 +39,22 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY tsconfig.base.json ./
 COPY libs/config/ libs/config/
+COPY libs/contracts/ libs/contracts/
+COPY libs/http/ libs/http/
+COPY libs/observability/ libs/observability/
+COPY libs/redis/ libs/redis/
+# Test helpers, needed here only because `tsc --build` follows project references. The redis
+# lib's integration test imports them, and Nx records dependencies per project, not per file, so
+# `nx sync` puts a reference to this lib into `libs/redis/tsconfig.lib.json`. Without its source,
+# `tsc --build` stops at that missing reference. It is compiled here and then left behind: the
+# runtime stage below copies only the `dist` folders the gateway runs, so neither the helpers nor
+# Testcontainers reach the image.
+COPY libs/integration-test-helpers/ libs/integration-test-helpers/
 COPY apps/gateway/ apps/gateway/
 # Same command as the `build` target in Nx (`tsc --build`), called directly so the image does
-# not need the Nx daemon or the project graph. Project references build libs/config first.
+# not need the Nx daemon or the project graph. Project references build the libs (libs/config,
+# libs/contracts, libs/http, libs/observability, libs/redis, libs/integration-test-helpers)
+# first.
 # The binary is called by path, not through `npx`: if it were ever missing, npx would download
 # whatever package answers to that name from the registry and run it.
 RUN ./node_modules/.bin/tsc --build apps/gateway/tsconfig.lib.json
@@ -48,8 +65,14 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/gateway/package.json apps/gateway/
 COPY libs/config/package.json libs/config/
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/http/package.json libs/http/
+COPY libs/observability/package.json libs/observability/
+COPY libs/redis/package.json libs/redis/
 # --workspace limits the install to the gateway and the workspace packages it depends on
-# (@blog/config, linked as a symlink). --omit=dev leaves out TypeScript, Vitest, ESLint and Nx.
+# (@blog/config, @blog/contracts, @blog/http, @blog/observability and @blog/redis, linked as
+# symlinks), including their own dependencies such as pino, zod and @redis/client. --omit=dev
+# leaves out TypeScript, Vitest, ESLint, Nx, Testcontainers and pino-pretty.
 RUN npm ci --omit=dev --workspace @blog/gateway --ignore-scripts --no-audit --no-fund
 
 # ---- runtime: distroless, no shell, no npm, non-root ------------------------------------
@@ -67,6 +90,14 @@ COPY --from=prod-deps /repo/package.json ./
 COPY --from=prod-deps /repo/node_modules ./node_modules
 COPY --from=build /repo/libs/config/package.json libs/config/
 COPY --from=build /repo/libs/config/dist libs/config/dist
+COPY --from=build /repo/libs/contracts/package.json libs/contracts/
+COPY --from=build /repo/libs/contracts/dist libs/contracts/dist
+COPY --from=build /repo/libs/http/package.json libs/http/
+COPY --from=build /repo/libs/http/dist libs/http/dist
+COPY --from=build /repo/libs/observability/package.json libs/observability/
+COPY --from=build /repo/libs/observability/dist libs/observability/dist
+COPY --from=build /repo/libs/redis/package.json libs/redis/
+COPY --from=build /repo/libs/redis/dist libs/redis/dist
 COPY --from=build /repo/apps/gateway/package.json apps/gateway/
 COPY --from=build /repo/apps/gateway/dist apps/gateway/dist
 
@@ -79,4 +110,12 @@ EXPOSE 3000
 # Exec form, with the distroless entrypoint `/nodejs/bin/node` in front. Node is PID 1 and gets
 # SIGTERM directly, so the graceful shutdown in main.ts runs. With `npm start` in between the
 # signal would not be forwarded and the orchestrator would kill the process mid-request.
-CMD ["apps/gateway/dist/main.js"]
+# `--import` loads instrumentation.js before main.js, so tracing patches Express and Redis before
+# the app loads them; tracing stays off unless OTEL_EXPORTER_OTLP_ENDPOINT is set. The `./` is
+# needed: without it Node would look for a package named `apps` in node_modules.
+# `--enable-source-maps` makes Node read the `.js.map` files `tsc` writes next to each `.js`
+# (`sourceMap` in tsconfig.base.json) and rewrite every stack trace to the `.ts` file and line:
+# `src/config.ts:42` instead of `dist/config.js:37`. Sentry reads that stack, so its frames point
+# at the code we actually wrote too, with no upload of the maps. Without the flag the maps are
+# ignored. The maps hold no source code (no `inlineSources`), only file names and positions.
+CMD ["--enable-source-maps", "--import", "./apps/gateway/dist/instrumentation.js", "apps/gateway/dist/main.js"]

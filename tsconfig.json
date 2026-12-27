@@ -8,6 +8,24 @@
     },
     {
       "path": "./apps/gateway"
+    },
+    {
+      "path": "./libs/observability"
+    },
+    {
+      "path": "./libs/contracts"
+    },
+    {
+      "path": "./libs/http"
+    },
+    {
+      "path": "./libs/redis"
+    },
+    {
+      "path": "./libs/resilience"
+    },
+    {
+      "path": "./libs/integration-test-helpers"
     }
   ]
 }

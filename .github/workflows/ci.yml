@@ -80,3 +80,38 @@ jobs:
         with:
           # Fail this job when the quality gate fails.
           args: -Dsonar.qualitygate.wait=true
+
+  # Tests against real services (Redis today), started in Docker by Testcontainers; GitHub's
+  # Ubuntu runners have Docker installed. A job of its own: it runs in parallel with `verify`, so
+  # the PR waits no longer, and a failure shows by name. Like the unit tests, a PR runs only what
+  # it affects, so a docs-only PR starts no containers. Make `integration` a required check in
+  # both rulesets, or a red run would not block the merge.
+  integration:
+    name: integration
+    runs-on: ubuntu-24.04
+    # If Docker hangs, stop after 15 minutes instead of GitHub's default of six hours.
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # nx affected compares against the target branch, so it needs the history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Integration tests for what the PR affects
+        if: github.event_name == 'pull_request'
+        run: npx nx affected -t test-integration --base="origin/$GITHUB_BASE_REF" --head=HEAD
+
+      - name: Integration tests for everything
+        if: github.event_name == 'push'
+        run: npx nx run-many -t test-integration

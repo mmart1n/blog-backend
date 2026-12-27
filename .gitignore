@@ -166,3 +166,7 @@ test-output
 
 # Local HTTPS certificate for the edge proxy (npm run certs)
 docker/nginx/certs/
+
+# macOS Finder writes a .DS_Store into every folder it opens (icon positions, view settings).
+# It is the owner's local state, not project content, and it can reveal file names.
+.DS_Store
