@@ -110,16 +110,18 @@ Browsers add the header by themselves, so the site's own pages never get this er
 
 Too many requests in a short time. Each group of endpoints has its own limit (ADR 0006): for example 300 requests a minute for most of the API, far fewer for login. The limit is counted per user, or per IP address for visitors who are not logged in. The request was not processed.
 
+Login, registration, confirming an account, resending the code and resetting a password are counted twice: per IP address, and per email in the request. So a user can get this error on their first try, if someone else has just used the same email or the same network. It does not say whether an account with that email exists.
+
 The response says when to try again:
 - **`Retry-After`**: the number of seconds to wait. After that, the same request works again.
-- **`RateLimit`** and **`RateLimit-Policy`**: how much of the limit is left, and which limit this is (the IETF draft format).
+- **`RateLimit`** and **`RateLimit-Policy`**: how much of the limit is left, and which limit this is (the IETF draft format). If several limits apply, each has its own entry, separated by commas: `"default"; r=297; t=42, "login-ip"; r=4; t=900, "login-email"; r=0; t=600`.
 
-For the FE: show "Too many attempts, try again in N seconds" with N from `Retry-After`, and do not retry before then. Retrying sooner only counts against the limit again.
+For the FE: show "Too many attempts, try again in N minutes" with N from `Retry-After` (it is in seconds, and can be up to an hour), and do not retry before then. Retrying sooner only counts against the limit again.
 
 ## RATE_LIMIT_UNAVAILABLE
 
 **Status:** 503
 
-The server cannot check the rate limit right now, and this endpoint refuses rather than run without one. Only endpoints that would be dangerous without a limit do this: login, registration, password reset and new translations. Everything else keeps working during the outage. Nothing was processed, so sending the same request again is safe.
+The server cannot check the rate limit right now, and this endpoint refuses rather than run without one. Only endpoints that would be dangerous without a limit do this: login, registration, confirming an account, resending the code, password reset and new translations. Everything else keeps working during the outage. Nothing was processed, so sending the same request again is safe.
 
 For the FE: show "This is unavailable right now, try again in a moment". The cause is on the server side, so there is nothing for the user to fix.

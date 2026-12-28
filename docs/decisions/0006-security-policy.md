@@ -46,8 +46,8 @@ Limits are stored in Redis. The client IP is taken from `X-Forwarded-For` only f
 
 | Scope | Key | Starting limit |
 |---|---|---|
-| Login, register, confirm | IP, and the target email | 5 per 15 min |
-| Forgot and reset password | IP, and the target email | 3 per hour |
+| Login, register, confirm (one count each) | IP, and the target email | 5 per 15 min |
+| Resend code, forgot password, reset password (one count each) | IP, and the target email | 3 per hour |
 | New (uncached) translation | user | 20 per hour |
 | Create or edit comment | user | 10 per min |
 | Upload presign | admin | 20 per hour |
@@ -79,7 +79,7 @@ Limits are stored in Redis. The client IP is taken from `X-Forwarded-For` only f
 ## Consequences
 - The plan for each milestone includes its rows above, and its PRs include the matching tests.
 - ZAP and Trivy add CI time but no cost.
-- Limits are starting values and can be tuned in config without code changes.
+- Limits are starting values. The default limit can be tuned with an environment variable (`RATE_LIMIT_DEFAULT_PER_MINUTE`), the auth limits only in code (ADR 0018).
 
 ## Not done, on purpose
 - **mTLS between services:** network policies (M15) plus forwarded and verified access tokens are enough here.

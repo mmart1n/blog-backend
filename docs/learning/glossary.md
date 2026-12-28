@@ -848,6 +848,14 @@ SQS: while a consumer works on a message, the message is hidden from other consu
 If the consumer does not delete it in time (because it crashed), it becomes visible again and is
 retried.
 
+### WAF
+
+Web application firewall: it stands in front of a website or API, reads every request, and blocks
+the ones that match a rule. Example rules: "more than 1,000 requests in 5 minutes from one IP
+address", or "the URL contains a piece of SQL". Like a guard at the gate who knows what trouble
+looks like, but not who lives in the house: it doesn't know our users. AWS sells one called AWS WAF.
+We don't use it, see [why not let AWS do it?](redis.md#why-not-let-aws-do-it)
+
 ### Waterfall
 
 The usual picture of a trace: one horizontal bar per span, indented under its parent, its length
