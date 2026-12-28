@@ -7,7 +7,7 @@ Current decisions and build order for the blog backend. Individual decisions get
 |------|----------|
 | Monorepo | Nx, npm, TypeScript strict, Vitest |
 | Services | `gateway`, `users`, `blog`, `notifications`, `worker`, plus `lambda-image-processor` (ADR 0005) |
-| Identity | Cognito, emulated locally with Floci (confirmed by the M1 spike, ADR 0003) |
+| Identity | Cognito, emulated locally with Floci (ADR 0003). The codes for sign-up and password reset arrive in Mailpit (ADR 0025) |
 | Relational DB | PostgreSQL via Prisma, with committed migrations; one database each for `users` and `blog` |
 | Non-relational DB | DynamoDB (translation cache) |
 | Messaging | SNS + SQS, with DLQs and a transactional outbox |
@@ -58,7 +58,9 @@ Runtime switches the admin can flip without a redeploy, to show the kill-switch 
 - Whether to use the OpenFeature SDK with a small Redis provider (the vendor-neutral standard, one dependency) or a few lines of own code is decided in M12.
 
 ## Open items
-- Cognito code delivery locally (sign-up confirmation and password reset, M5), and Lambda on `nodejs24.x` in Floci (M8). Both are noted in ADR 0003.
+- Lambda on `nodejs24.x` in Floci (M8, noted in ADR 0003).
+- How to keep the local Cognito users and the Postgres profiles in step when only one of the two volumes is wiped (M6, ADR 0025).
+- Whether real Cognito also answers "not confirmed" to a wrong password, as Floci does (M16, ADR 0025). The gateway's login must be safe either way.
 - Whether `__Host-` cookies work on `http://localhost` (M5).
 - Prisma 7 or 8, in an ADR (M6). Version 8 came out on 22 December 2026 as a redesign: new packages, no `schema.prisma`, and a different way to write raw SQL. Version 7 gets fixes until 22 June 2028. `npm install prisma` without a version installs 8.
 - Whether Cognito already removes unconfirmed users, before building the purge job (M11).

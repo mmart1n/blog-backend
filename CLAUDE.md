@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010). M4 done (shared foundations: errors, validation, edge security, rate limiting, Node runtime, observability, resilience, safe fetch; ADR 0012 to 0023). Next: M5, auth.
+Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010). M4 done (shared foundations: errors, validation, edge security, rate limiting, Node runtime, observability, resilience, safe fetch; ADR 0012 to 0023). In progress: M5, auth (local Cognito is ready, ADR 0025).
 
 ## Product scope (do not expand without asking)
 The goal is to show each production technology once, with the bare minimum of features (ADR 0005).
@@ -14,7 +14,7 @@ The goal is to show each production technology once, with the bare minimum of fe
 - The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
-TypeScript, Express, Nx, npm, Vitest, pino (logs), OpenTelemetry + Jaeger (traces), Sentry (errors, hosted free plan), Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
+TypeScript, Express, Nx, npm, Vitest, pino (logs), OpenTelemetry + Jaeger (traces), Sentry (errors, hosted free plan), Prisma + PostgreSQL, DynamoDB (translations), Redis (ElastiCache in prod), OpenSearch, SNS + SQS, Cognito, gRPC, WebSockets (`ws`), LibreTranslate, SES (Mailpit locally), S3 + CloudFront. Local AWS emulation: Floci 2.7.0 plus Mailpit (see ADR 0003, and ADR 0025 for Cognito). AWS region `eu-central-1`, set via `AWS_REGION`; `us-east-1` only where AWS forces it. No GraphQL, no Kafka.
 
 ## Architecture
 Services (Express), each in `apps/<name>` (ADR 0005):
@@ -91,7 +91,9 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
-- Start / stop local infra (Postgres, Redis, Floci, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`). Wipe data: `docker compose down --volumes`
+- Start / stop local infra (Postgres, Redis, Floci, Mailpit, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`, and compose not without the Cognito values). Wipe data: `docker compose down --volumes` (Postgres and Cognito; how to wipe only one is at the top of `compose.yaml`)
+- Local Cognito: Floci creates the user pool and an admin at the first start (`docker/floci/ready.d/01-cognito.sh`, ADR 0025). Admin login: `LOCAL_ADMIN_EMAIL` and `LOCAL_ADMIN_PASSWORD` in `.env`. Registered users survive a restart. A change in the script, or of these values, only counts after wiping the `blog_floci-data` volume
+- Read the emails (sign-up and password reset codes): Mailpit at http://localhost:8025. Nothing is ever delivered, so any address works
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`
 - Run one service on save: `npx nx serve <name>` (Node 24 native TypeScript, loads `.env` if present; start infra first)
 - Debug a service: VS Code Run and Debug panel, "Debug gateway", F5 (`.vscode/launch.json`; breakpoints work in `.ts` files, apps and libs)

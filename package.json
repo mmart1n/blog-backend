@@ -26,6 +26,7 @@
     "libs/*"
   ],
   "devDependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1197.0",
     "@eslint/js": "^10.0.1",
     "@nx/eslint": "^24.2.1",
     "@nx/eslint-plugin": "^24.2.1",
