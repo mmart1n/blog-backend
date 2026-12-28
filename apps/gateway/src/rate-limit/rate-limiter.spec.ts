@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type Request } from 'express';
 import { MemoryStore, type Options, type Store } from 'express-rate-limit';
 import request from 'supertest';
 import { ErrorCode, PROBLEM_CONTENT_TYPE } from '@blog/contracts';
@@ -37,10 +37,13 @@ function createFailingStore(): Store {
  *
  * A new `MemoryStore` per call by default: the counts live in the store, so a store shared by
  * two tests would let one test's requests count against the other's limit.
+ *
+ * Without `countBy`, the limiter counts by IP address, like the default limit in `app.ts`.
  */
 function buildApp(
   policy: Partial<RateLimitPolicy> = {},
   store: Store = new MemoryStore(),
+  countBy?: (req: Request) => string | undefined,
 ) {
   const log = captureLogger();
   const app = express();
@@ -57,6 +60,7 @@ function buildApp(
       },
       store,
       logger: log.logger,
+      countBy,
     }),
     (_req, res) => {
       res.send('ok');
@@ -74,6 +78,22 @@ async function sendRequests(app: express.Express, count: number) {
     response = await request(app).get('/');
   }
   return response;
+}
+
+/**
+ * A simple `countBy` for the tests: the key is the `X-Team` header, a name made up for them.
+ * Without the header, `req.get` returns `undefined`: nothing to count by.
+ */
+const countByTeam = (req: Request) => req.get('X-Team');
+
+/** Sends one request with the given team in the `X-Team` header. */
+function sendAsTeam(app: express.Express, team: string) {
+  return request(app).get('/').set('X-Team', team);
+}
+
+/** Sends one request that seems to come from the given IP address. */
+function sendFromIp(app: express.Express, ip: string) {
+  return request(app).get('/').set('X-Forwarded-For', ip);
 }
 
 describe('createRateLimiter', () => {
@@ -197,6 +217,94 @@ describe('createRateLimiter', () => {
       const response = await sendRequests(app, 2);
 
       expect(response.status).toBe(429);
+    });
+  });
+
+  describe('what it counts by', () => {
+    it('counts requests with the same key together', async () => {
+      const { app } = buildApp({ limit: 2 }, undefined, countByTeam);
+
+      await sendAsTeam(app, 'red').expect(200);
+      await sendAsTeam(app, 'red').expect(200);
+      const third = await sendAsTeam(app, 'red');
+
+      // If `skip` were the wrong way round, requests with a key would never be counted, and this
+      // would be 200: an email limit that limits nobody.
+      expect(third.status).toBe(429);
+    });
+
+    it('gives each key its own count', async () => {
+      const { app } = buildApp({ limit: 2 }, undefined, countByTeam);
+
+      // First use up red's limit. The 429 matters: without it, this test would also pass if
+      // nothing were counted at all.
+      await sendAsTeam(app, 'red').expect(200);
+      await sendAsTeam(app, 'red').expect(200);
+      await sendAsTeam(app, 'red').expect(429);
+      const blue = await sendAsTeam(app, 'blue');
+
+      // Every request here comes from the same IP address, so this also shows that the IP address
+      // is not part of the key. For login: guessing Ann's password doesn't block Bob's email.
+      expect(blue.status).toBe(200);
+    });
+
+    it('lets requests without a key through, uncounted', async () => {
+      const { app } = buildApp({ limit: 2 }, undefined, countByTeam);
+
+      // No `X-Team` header, so `countBy` returns `undefined` for all three.
+      const third = await sendRequests(app, 3);
+
+      // With a made-up key such as '' for all of them, they would share one count, and the third
+      // would be a 429.
+      expect(third.status).toBe(200);
+    });
+
+    it('lets a request without a key through while Redis is down, even when failMode is closed', async () => {
+      const { app } = buildApp(
+        { failMode: 'closed' },
+        createFailingStore(),
+        countByTeam,
+      );
+
+      const response = await request(app).get('/');
+
+      // There is nothing to count, so Redis is never asked, and its outage doesn't matter. For
+      // login, the limiter by IP address still answers 503 for such a request.
+      expect(response.status).toBe(200);
+    });
+
+    it('answers 503 for a request with a key while Redis is down, when failMode is closed', async () => {
+      const { app } = buildApp(
+        { failMode: 'closed' },
+        createFailingStore(),
+        countByTeam,
+      );
+
+      const response = await sendAsTeam(app, 'red');
+
+      // Here there is something to count, and it can't be counted. Letting it through would mean
+      // unlimited password guesses on one email for as long as Redis is down.
+      expect(response.status).toBe(503);
+      expect(response.body.code).toBe(ErrorCode.RATE_LIMIT_UNAVAILABLE);
+    });
+
+    it('counts IPv6 addresses from the same /56 block together when there is no countBy', async () => {
+      const { app } = buildApp({ limit: 2 });
+      // Trust one proxy, so `req.ip` is the address from `X-Forwarded-For`. The tests themselves
+      // always connect from this computer, so they can't really have different addresses.
+      app.set('trust proxy', 1);
+
+      // Three different addresses, but all start with the same 56 bits, like the addresses one
+      // home internet connection gets. Counted one by one, each would have a fresh limit, and an
+      // attacker at home could switch to a new address for every request.
+      await sendFromIp(app, '2001:db8:1:1::1').expect(200);
+      await sendFromIp(app, '2001:db8:1:2::1').expect(200);
+      await sendFromIp(app, '2001:db8:1:3::1').expect(429);
+      const otherBlock = await sendFromIp(app, '2001:db8:2::1');
+
+      // Another home: its own count. Without this check, the test would also pass if everyone
+      // shared one count.
+      expect(otherBlock.status).toBe(200);
     });
   });
 });

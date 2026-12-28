@@ -6,7 +6,7 @@ import {
 } from '@blog/http';
 import type { Logger } from '@blog/observability';
 import type { RedisClient } from '@blog/redis';
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Request } from 'express';
 import { rateLimit, type Store } from 'express-rate-limit';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
 
@@ -22,11 +22,11 @@ export interface RateLimitPolicy {
    * name in the `RateLimit-Policy` response header, and the `limiter` field of the log line.
    */
   name: string;
-  /** How many requests one IP address may send per window. The next one gets 429. */
+  /** How many requests one key (an IP address, or an email) gets per window. The next gets 429. */
   limit: number;
   /**
-   * The window in milliseconds. The count starts at an IP address's first request and is
-   * deleted after this long, so the next request starts again from 1.
+   * The window in milliseconds. The count starts at a key's first request and is deleted after
+   * this long, so the next request starts again from 1.
    */
   windowMs: number;
   /**
@@ -50,6 +50,15 @@ interface RateLimiterOptions {
    */
   store: Store;
   logger: Logger;
+  /**
+   * What to count by: takes a request and returns the key to count it under, for example a hash of
+   * the email in the body. Leave it out to count by IP address.
+   *
+   * `undefined` means "this request has nothing to count by" (no email in the body): it goes
+   * through uncounted. The function must not throw on a strange request, such as one without a
+   * body: the limiter would take that error for a Redis outage.
+   */
+  countBy?: (req: Request) => string | undefined;
 }
 
 /** The counts in Redis, under keys starting with `rl:<name>:`. One store per limiter. */
@@ -82,23 +91,45 @@ export function createRedisStore(redis: RedisClient, name: string): Store {
   });
 }
 
-/** Express middleware that applies one `RateLimitPolicy` per IP address (`req.ip`). */
+/** Express middleware that applies one `RateLimitPolicy`, per IP address or per `countBy` key. */
 export function createRateLimiter({
   policy,
   store,
   logger,
+  countBy,
 }: RateLimiterOptions): RequestHandler {
   // Built once, here, never inside the middleware below: a new limiter per request would mean a
   // new store per request, each loading its script into Redis again.
-  //
-  // The key is `req.ip`, which is only right if `trust proxy` is right (`TRUST_PROXY_HOPS`, set in
-  // `app.ts`). Too few hops: every request seems to come from nginx, and all visitors share one
-  // limit. `true`: whoever sends the request could write any IP address into `X-Forwarded-For`
-  // and get a fresh limit with every request.
-  // IPv6 addresses are counted by their first 56 bits (the library's default): one home internet
-  // connection usually gets a whole block of IPv6 addresses, so counting each address alone could
-  // be dodged by switching to the next one.
   const limiter = rateLimit({
+    // Which count a request belongs to. Two cases:
+    //
+    // 1. If `countBy` function is not provided: both options (`skip` and `keyGenerator`) stay `undefined`,
+    //    and the library counts by `req.ip`. That is only right if `trust proxy` is right (`TRUST_PROXY_HOPS`,
+    //    set in `app.ts`). Too few hops: every request seems to come from nginx, and all visitors share one limit.
+    //    If `trust proxy` is set to `true`: whoever sends the request could write any IP address into
+    //    `X-Forwarded-For` and get a fresh limit with every request. The library counts IPv6 addresses by their
+    //    first 56 bits: one home internet connection usually gets a whole block of them, so counting each address
+    //    alone could be dodged by switching to the next one. A `keyGenerator` of our own for IP addresses would lose that.
+    //
+    // 2. With `countBy`: the library asks `skip` first. `true` means "don't count this request,
+    //    let it through", and Redis is never asked, so it passes even during an outage. Without
+    //    this, all requests that have no email would share one count, and strangers would use up
+    //    each other's limit.
+    skip: countBy ? (req) => countBy(req) === undefined : undefined,
+    //    Requests without a key were already skipped above, so `key` is never `undefined` here.
+    //    TypeScript can't know that, so we have to say what happens if it is.
+    //    We throw, because it would mean that `skip` is broken, and the error shows up in the log.
+    //    Returning '' instead of throwing an Error would also satisfy TypeScript, but then a broken `skip`
+    //    would go unnoticed, while everyone without an email shares one count, under the key ''.
+    keyGenerator: countBy
+      ? (req) => {
+          const key = countBy(req);
+          if (key === undefined) {
+            throw new Error('Rate limiter: no key for a request not skipped');
+          }
+          return key;
+        }
+      : undefined,
     windowMs: policy.windowMs,
     limit: policy.limit,
     // The name shown in the `RateLimit-Policy` header (see `standardHeaders`), so the FE can tell
