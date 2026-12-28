@@ -3,6 +3,11 @@
 Words used in the `docs/learning/` files, in plain language with an example. Shared by every
 technology, so a word is explained once. Alphabetical. The other files link to the headings here.
 
+### Access token
+
+A short-lived token (often an hour) that a program sends with an API call to prove which user the
+call is for. In this project only the gateway holds it, never the browser.
+
 ### ACL
 
 Access control list: a list of users and what each may do. In Redis: user `gateway` may run normal
@@ -18,6 +23,11 @@ Until then the queue keeps it, so a crash does not lose it.
 Append-only file: Redis's diary. Every write command is added to the end of a file, and after a
 restart Redis replays the diary to rebuild its data.
 
+### App client
+
+Cognito's word for one application that may use a user pool. It has an id and, for apps that run on a
+server, a secret. Not a person and not a browser: here it is the gateway.
+
 ### Async replication
 
 The primary answers "OK" to the client first, and sends the change to its replicas a moment later.
@@ -27,6 +37,16 @@ Fast, but if the primary dies in that moment, the change never reaches them and 
 
 Happens completely or not at all, with nothing else able to run in the middle. Two gateways calling
 `INCR` at the same moment always end with +2, never +1.
+
+### Authentication
+
+Finding out **who** someone is, for example by checking a password. When it fails, the HTTP answer is
+`401`. Like showing your passport.
+
+### Authorization
+
+Deciding **what** a known person may do: Ann may edit her own comment, not Bob's. When it fails, the
+HTTP answer is `403`. Like a boarding pass: the airport knows who you are, but this is not your plane.
 
 ### Autoscaling
 
@@ -55,11 +75,20 @@ server time to recover instead of hammering it.
 A copy of the data saved somewhere else (for ElastiCache: in S3), so it can be restored after a
 disaster or a mistake, for example someone running `FLUSHALL`.
 
+### BFF
+
+Backend for frontend: a server that works for one frontend. It keeps the user's tokens and calls the
+other services, and the browser gets only a cookie. Our gateway plays this role.
+
 ### Breadcrumb
 
 In error reporting: one entry in the short trail of what happened just before an error, such as
 "log line: cache miss", "HTTP GET users-service: 200", "query: SELECT post". Shown with the error,
 so you see the steps that led to it. Named after the trail of crumbs in the fairy tale.
+
+### Brute force
+
+Trying many passwords (or codes) until one works. The usual defence is a limit on attempts.
 
 ### Cache
 
@@ -82,6 +111,10 @@ How many different values something can have. `http.response.status_code` has lo
 few dozen codes); a user id or a full URL with ids in it has high cardinality (millions). Tracing
 and metrics backends index values, and each new value costs memory, so high-cardinality values
 make them slow and expensive when used as something to search or group by.
+
+### Claim
+
+One fact inside a token, such as `sub` (the user's id) or `exp` (when the token expires).
 
 ### Client
 
@@ -186,11 +219,27 @@ spans end up in one trace. For HTTP it's the `traceparent` header; for gRPC, the
 queue message, its attributes. Like a relay race baton: without it, the next runner starts a new
 race.
 
+### Cookie
+
+A small named value that a server asks the browser to keep. The browser sends it back by itself with
+every later request to that site.
+
 ### Copy-on-write
 
 After a fork, the original and the copy share the same memory until one of them changes a piece of
 it; only then is that piece really copied. So a fork is cheap at first and costs more memory the
 more data changes while it runs.
+
+### Credential stuffing
+
+Trying email and password pairs that were stolen from another site. It works on people who use the
+same password everywhere.
+
+### CSRF
+
+Cross-site request forgery: another site makes your browser send a write to our site, and the browser
+adds our cookie by itself. The other site never sees the cookie or the answer; the write itself is
+the damage.
 
 ### Cursor
 
@@ -387,10 +436,20 @@ while the others are idle.
 Input/output: reading or writing data outside the CPU, such as the network or a disk. Slow compared
 with computing, so programs do other work while they wait for it.
 
+### ID token
+
+A token that tells an app who just logged in: user id, email, names. It is meant for that app, not for
+calling APIs; that is the access token's job.
+
 ### Idempotent
 
 Doing it twice has the same effect as doing it once. "Set status to paid" is idempotent; "add 10 to
 the balance" is not. Important wherever a message or a job can run twice.
+
+### Identity provider
+
+A service that stores users, checks their passwords and tells other apps who logged in. Examples:
+Cognito, Keycloak, Auth0, "Log in with Google".
 
 ### Instance
 
@@ -414,6 +473,16 @@ In Sentry: one bug, as a group of all the [events](#event) with the same
 
 A small random amount added to a delay or a TTL, so that many clients do not act at the same
 millisecond. Retry after 1000 ms plus a random 0 to 200 ms.
+
+### JWKS
+
+JSON Web Key Set: a list of public keys at a public address. A service downloads it to check the
+signatures of tokens from that issuer.
+
+### JWT
+
+JSON Web Token: a small piece of JSON with a signature. Anyone who has it can read it, nobody can
+change it without breaking the signature, and it stays valid until the time written in it.
 
 ### Keepalive
 
@@ -467,11 +536,21 @@ after the patch is installed.
 
 Copies spread over several availability zones, so losing one zone does not lose the service.
 
+### OAuth 2.0
+
+A standard for letting one app act for a user at another service without getting the user's password,
+for example "this app may read your calendar".
+
 ### Observability
 
 How well you can tell what a running system is doing, and why, from what it reports about itself
 (logs, metrics, traces), without adding new code first. "Is it slow, where, and why?" should be
 answerable from the outside.
+
+### OpenID Connect
+
+Often shortened to OIDC. A layer on top of OAuth 2.0 that also says who the user is, with an ID token.
+"Log in with Google" uses it.
 
 ### Optimistic locking
 
@@ -569,6 +648,11 @@ Redis users through the AWS API.
 Redis's snapshot file: the whole dataset written to disk at once, every so often. Like a photo:
 anything that changed after the photo was taken is not in it.
 
+### Refresh token
+
+A long-lived token with one use: asking the identity provider for a new access token. The provider can
+cancel it, so it is the point where a login can be ended.
+
 ### Region
 
 A geographic AWS location with several availability zones, for example `eu-central-1` (Frankfurt).
@@ -631,10 +715,25 @@ they promote a replica and tell clients the new address.
 You do not choose or manage servers or their size. The provider adds and removes capacity by itself,
 and you pay for what you use. Examples: ElastiCache Serverless, AWS Lambda.
 
+### Session
+
+A record on the server about one logged-in user on one device. The browser holds only its id. Deleting
+the record ends the login.
+
+### Session fixation
+
+An attack: the victim is made to use a session id that the attacker already knows, and then logs in
+with it. The cure is a new session id at every login.
+
 ### Sharding
 
 Splitting data across several servers, each holding a part, when one server is too small. Redis
 Cluster shards by hash slot.
+
+### Signature
+
+Proof that a text was written by the holder of a private key and not changed since. The matching
+public key can check it but not make one.
 
 ### Single point of failure
 
@@ -727,6 +826,16 @@ only collects what would have been sent.
 Time to live: how long a key lives before Redis deletes it by itself. `SET k v EX 60` is gone after
 60 seconds.
 
+### User enumeration
+
+Finding out which emails have an account, by comparing the answers for known and unknown ones. The
+defence is to give the same answer to both.
+
+### User pool
+
+Cognito's word for one directory of users, with its own password rules and settings. Like a realm in
+Keycloak.
+
 ### Vendor lock-in
 
 Being tied to one company's product because leaving would mean rewriting a lot. Tracing with a
@@ -763,3 +872,8 @@ queue or stream it counts as **2**, one per process.
 
 Virtual private cloud: your own private network inside AWS. Servers in it are not reachable from the
 internet unless you allow it.
+
+### XSS
+
+Cross-site scripting: an attacker's script runs inside our page, for example because a comment was
+shown as HTML instead of text. It can then do whatever our own code can do there.
