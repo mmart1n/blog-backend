@@ -7,8 +7,12 @@
 #   npm run infra:down   stop (both modes), keep the data
 #   npm run stack        prod-like mode: infra plus the services from their images (`app` profile)
 #
-# Wiping the Postgres data is deliberately not a script (see ADR 0008):
-#   docker compose down --volumes
+# Wiping the data is deliberately not a script (ADR 0008). Run `npm run infra:down` first, because
+# Docker refuses to delete a volume that is in use. Then delete what you want to lose:
+#   docker volume rm blog_postgres-data    only the Postgres data
+#   docker volume rm blog_floci-data       only the local Cognito users (and all other Floci data)
+#   docker compose down --volumes          both, and nothing from your other Docker projects
+# The next `npm run infra:up` creates them again, empty; Cognito gets its admin back.
 #
 # Rules for this file:
 # - Images are pinned as `tag@sha256:digest`. The tag is for humans; Docker uses only the
@@ -71,13 +75,45 @@ services:
     # Local AWS emulator (ADR 0003). The image ships its own healthcheck, which `--wait` uses.
     # No Docker socket here: Floci would then control the host Docker. The opt-in socket
     # override arrives with the Lambda in M8.
-    image: floci/floci:2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687
+    # The `-compat` image is the same Floci plus the AWS CLI, which our start script needs. It is
+    # larger (about 1 GB), but it only runs on this machine and in CI, never in production.
+    image: floci/floci:2.7.0-compat@sha256:37d3f5ecd1b47105303d609a7aa51a41a0514e0805fc5ff384733a8c2cf9e70a
     environment:
       # The web console needs the Docker socket and is not wanted.
       FLOCI_SERVICES_UI_ENABLED: 'false'
+      # Write every change to disk (the `floci-data` volume below). By default Floci keeps its data
+      # in memory, and every user you registered would be gone after a restart.
+      FLOCI_STORAGE_MODE: persistent
+      # Cognito's emails (sign-up and password reset codes) go to the mailbox below. Without these
+      # two, Floci only keeps them internally.
+      FLOCI_SERVICES_SES_SMTP_HOST: mailpit
+      FLOCI_SERVICES_SES_SMTP_PORT: '1025'
+      # For the start script (docker/floci/ready.d/01-cognito.sh). The AWS CLI calls the region
+      # `AWS_DEFAULT_REGION`, while our own services use `AWS_REGION`.
+      AWS_DEFAULT_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:?set COGNITO_USER_POOL_ID in .env}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:?set COGNITO_CLIENT_ID in .env}
+      COGNITO_CLIENT_SECRET: ${COGNITO_CLIENT_SECRET:?set COGNITO_CLIENT_SECRET in .env}
+      LOCAL_ADMIN_EMAIL: ${LOCAL_ADMIN_EMAIL:?set LOCAL_ADMIN_EMAIL in .env}
+      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:?set LOCAL_ADMIN_PASSWORD in .env}
     ports:
       # Same port as the M1 spike (spikes/floci), so only one of the two can run at a time.
       - '127.0.0.1:4566:4566'
+    volumes:
+      - floci-data:/app/data
+      # Floci runs every script in this folder at each start, once its APIs answer. Its healthcheck
+      # waits for them (for up to 5 s), so after `--wait` the user pool exists.
+      - ./docker/floci/ready.d:/etc/floci/init/ready.d:ro
+
+  mailpit:
+    # A fake mailbox: it accepts every email and shows it at http://localhost:8025, and never
+    # delivers anything. So you can register with any address, even one that doesn't exist, and read
+    # the code there. It keeps the emails until it stops. The image ships its own healthcheck.
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      # Only the web page. Port 1025, where Floci hands over the emails, stays inside Docker's
+      # network, because nothing on the host sends email.
+      - '127.0.0.1:8025:8025'
 
   proxy:
     # Edge proxy (ADR 0009): one HTTPS origin, /api/* to the gateway, everything else to the
@@ -205,3 +241,4 @@ services:
 
 volumes:
   postgres-data:
+  floci-data:

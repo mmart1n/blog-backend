@@ -1,8 +1,8 @@
 #!/bin/sh
 # One-command local start (`npm run dev`, dev mode in ADR 0008).
 #
-# 1. Starts the infrastructure (Postgres, Redis, Floci, HTTPS proxy) and waits until every
-#    healthcheck passes, so no service starts against a database that is not ready yet.
+# 1. Starts the infrastructure (Postgres, Redis, Floci, Mailpit, Jaeger, HTTPS proxy) and waits
+#    until every healthcheck passes, so no service starts against a database that is not ready yet.
 # 2. Runs every project's `serve` target with `node --watch`, so each one restarts on save.
 #    New services join automatically when they get a `serve` target.
 #
@@ -24,7 +24,7 @@ status=0
 nx run-many -t serve --outputStyle=stream || status=$?
 
 printf '\n%s\n%s\n' \
-  'Services stopped. Postgres, Redis, Floci, Jaeger and the proxy are still running.' \
+  'Services stopped. Postgres, Redis, Floci, Mailpit, Jaeger and the proxy are still running.' \
   'Done for the day? Run: npm run infra:down' >&2
 
 exit "$status"
