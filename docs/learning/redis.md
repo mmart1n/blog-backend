@@ -748,7 +748,7 @@ container plays its part. Choose Valkey there: same protocol, lower price.
 | Milestone | Use                                                     | Status            |
 | --------- | ------------------------------------------------------- | ----------------- |
 | M4        | Connection from the gateway                             | in progress (#97) |
-| M4        | [Rate limiting](#rate-limiting)                         | planned           |
+| M4, M5    | [Rate limiting](#rate-limiting)                         | done              |
 | M5        | [Sessions](#sessions)                                   | planned           |
 | M4 onward | [Response cache](#response-cache)                       | planned           |
 | M11       | [Lock for scheduled jobs](#lock-for-scheduled-jobs)     | planned           |
@@ -756,9 +756,57 @@ container plays its part. Choose Valkey there: same protocol, lower price.
 
 ### Rate limiting
 
-Count requests per client IP, for example at most 100 a minute. The counter is a key with a TTL
-(`INCR rate:<ip>`, expiring after the minute). It must be in Redis, not in each gateway's memory:
-with two gateway instances, each would allow 100, so the real limit would be 200.
+The gateway counts requests per IP address, at most 300 a minute. The counter is a key with a TTL,
+for example `rl:default:203.0.113.7`, which Redis deletes after the minute. It must be in Redis, not
+in each gateway's memory: with two gateway instances, each would allow 300, so the real limit would
+be 600.
+
+Login, registration and password reset have stricter limits, and they count twice: per IP address
+and per email. For example, at most 5 logins in 15 minutes from one IP address, and at most 5 for
+one email ([ADR 0018](../decisions/0018-rate-limiting.md)).
+
+#### Why not let AWS do it?
+
+Two AWS services can limit requests before they reach our code:
+
+- **API Gateway** is an AWS product that sits in front of an API and passes the requests on. It has
+  nothing to do with our gateway, which is an Express app we wrote. It can limit requests per second
+  (AWS calls this throttling) for the whole API, for one endpoint, or per API key. An API key
+  identifies a program that calls the API, not a visitor of a website.
+- **[AWS WAF](glossary.md#waf)** is a firewall that reads each request and can block it. It can count
+  requests per IP address.
+
+Neither can do the limit per email:
+
+|                               | API Gateway                      | AWS WAF                 | Ours, in Redis             |
+| ----------------------------- | -------------------------------- | ----------------------- | -------------------------- |
+| Per IP address                | no                               | yes                     | yes                        |
+| Per email in the request body | no                               | no                      | yes                        |
+| Time window                   | per second                       | 1, 2, 5 or 10 minutes   | any, such as 15 min or 1 h |
+| A limit of exactly 5          | no, a target and not a guarantee | no, the lowest is 10    | yes                        |
+
+WAF is also not exact: it usually notices within 30 seconds that someone is over the limit, but it
+can take a few minutes. That is fine against a flood, but too late for the sixth password guess.
+
+Why can't they count per email? They look at a request from the outside: the IP address, the path,
+the headers. They don't know that `Ann@Example.com` and `ann@example.com` are the same person, or
+that this request is a login to her account. Only our code knows that.
+
+So the two solve different problems. Think of a concert: the guards at the gate keep a crowd from
+storming in, and the person at the bar checks how many drinks you have had.
+
+- **In front of the app** (WAF): stops a flood of requests before it uses up our servers.
+- **In the app** (ours): rules that need to understand the request, such as "5 logins per email".
+
+Big production systems often use both. We leave WAF out because it costs money every month and would
+mostly repeat our limit per IP address ([ADR 0006](../decisions/0006-security-policy.md)). It could
+be added later without changing our code. In December 2026 it costs $5 a month, plus $1 per rule and
+$0.60 per million requests; the prices change in February 2027
+([AWS WAF pricing](https://aws.amazon.com/waf/pricing/)).
+
+If we did add it, we would not set it up by clicking in the AWS console. It would go into Terraform,
+which describes the AWS setup in files: they are in Git, can be reviewed, and give `dev` and `prod`
+the same setup.
 
 ### Sessions
 
@@ -908,8 +956,10 @@ defences:
    gateway runs out of memory. With the queue turned off, a command fails at once with an error, and
    our code decides what to do (defence 3).
 3. **Decide per feature what a failure means.**
-   - The rate limiter [fails open](glossary.md#fail-open): if it can't count, it lets the request
-     through. A minute without rate limits is better than refusing every user.
+   - The general rate limit [fails open](glossary.md#fail-open): if it can't count, it lets the
+     request through. A minute without that limit is better than refusing every user.
+   - The limits for login, registration and password reset [fail closed](glossary.md#fail-closed):
+     they refuse with 503. Without a limit, passwords could be guessed freely.
    - Sessions [fail closed](glossary.md#fail-closed): if the gateway can't read the session, it
      can't know who the user is, so it must refuse (503) rather than guess.
 
@@ -1395,6 +1445,12 @@ the count is over the limit. It allows a burst at the edge of two windows. A sli
 sorted set of timestamps) or a token bucket (a Lua script) is smoother
 ([rate limiting methods](glossary.md#rate-limiting-methods)). It must live in Redis, not in each
 instance's memory, so all instances share the count.
+
+**Why not use AWS WAF for all rate limits?**
+WAF sits in front of the app, so it is good at stopping floods per IP address, but it can't count
+per account: it doesn't know which user a request is about. It is also not exact, and its lowest
+limit is 10. So: rough limits per IP address in front of the app, exact limits per account in the
+app, with the counts in Redis so that all instances share them.
 
 **Why store sessions in Redis rather than a JWT in the browser or the database?**
 Server-side sessions can be revoked at once (log out everywhere, password change), which a
