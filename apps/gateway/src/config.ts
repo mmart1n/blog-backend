@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  awsEnvSchema,
   baseEnvSchema,
   defineConfig,
   errorReportingEnvSchema,
@@ -10,12 +11,27 @@ import {
   tracingEnvSchema,
 } from '@blog/config';
 
+/** How the gateway identifies itself to Cognito, the AWS service that stores users and passwords. */
+// Here and not in `@blog/config`, because only the gateway registers users and logs them in. In the
+// shared lib, another service could end up asking for a secret that it never uses.
+const cognitoEnvSchema = z.object({
+  // The id of our app in Cognito, for example `blog-gateway`. Not a secret.
+  COGNITO_CLIENT_ID: z.string().min(1),
+  // Proves to Cognito that a call comes from our gateway. Without it, anyone who knows the client id
+  // could guess passwords at Cognito directly, around our rate limits.
+  // Required, so a missing secret stops the gateway at startup. Otherwise the first person who
+  // tries to register would find the mistake. The startup error names the variable, never its value.
+  COGNITO_CLIENT_SECRET: z.string().min(1),
+});
+
 export const gatewayEnvSchema = baseEnvSchema
   .extend(httpServerEnvSchema.shape)
   // Sessions, rate limits and the response cache live in Redis.
   .extend(redisEnvSchema.shape)
   .extend(tracingEnvSchema.shape)
   .extend(errorReportingEnvSchema.shape)
+  .extend(awsEnvSchema.shape)
+  .extend(cognitoEnvSchema.shape)
   .extend({
     // The address the site is served from, as the browser sends it in `Origin`
     // (`https://localhost` locally). Writes from it are allowed. No default on purpose: a wrong

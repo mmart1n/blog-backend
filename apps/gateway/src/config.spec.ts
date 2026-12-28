@@ -12,6 +12,9 @@ describe('loadConfig', () => {
     // throws the ConfigError, not the value under test.
     vi.stubEnv('PUBLIC_ORIGIN', 'https://localhost');
     vi.stubEnv('REDIS_URL', 'redis://:secret@localhost:6379');
+    vi.stubEnv('AWS_REGION', 'eu-central-1');
+    vi.stubEnv('COGNITO_CLIENT_ID', 'test-client');
+    vi.stubEnv('COGNITO_CLIENT_SECRET', 'test-secret');
   });
 
   afterEach(() => {
@@ -114,4 +117,40 @@ describe('loadConfig', () => {
       SENTRY_ENVIRONMENT: 'dev',
     });
   });
+
+  it('reads the AWS and Cognito values', () => {
+    vi.stubEnv('AWS_ENDPOINT_URL', 'http://localhost:4566');
+
+    // The endpoint matters most here. It is optional, so if `awsEnvSchema` were left out of the
+    // gateway's schema, zod would drop the value without an error, and the gateway would send local
+    // sign-ups to the real AWS.
+    expect(loadConfig()).toMatchObject({
+      AWS_REGION: 'eu-central-1',
+      AWS_ENDPOINT_URL: 'http://localhost:4566',
+      COGNITO_CLIENT_ID: 'test-client',
+      COGNITO_CLIENT_SECRET: 'test-secret',
+    });
+  });
+
+  it.each(['AWS_REGION', 'COGNITO_CLIENT_ID', 'COGNITO_CLIENT_SECRET'])(
+    'refuses to start without %s',
+    (variable) => {
+      vi.stubEnv(variable, undefined);
+
+      // Checks that the message names the variable, not only that something was thrown. That name is
+      // what tells whoever starts the gateway what to fix.
+      expect(() => loadConfig()).toThrow(variable);
+    },
+  );
+
+  it.each(['COGNITO_CLIENT_ID', 'COGNITO_CLIENT_SECRET'])(
+    'refuses to start with an empty %s',
+    (variable) => {
+      // `COGNITO_CLIENT_SECRET=` in `.env` gives an empty text, which a plain `z.string()` accepts.
+      // The gateway would then start, and every call to Cognito would be refused.
+      vi.stubEnv(variable, '');
+
+      expect(() => loadConfig()).toThrow(variable);
+    },
+  );
 });

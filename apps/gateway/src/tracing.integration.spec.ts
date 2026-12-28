@@ -107,6 +107,11 @@ async function startGateway(
       NODE_ENV: 'production',
       PORT: String(port),
       PUBLIC_ORIGIN: 'https://localhost',
+      // Required at startup, but never used here: these tests send no request that calls Cognito,
+      // so made-up values are enough and no Floci has to run.
+      AWS_REGION: 'eu-central-1',
+      COGNITO_CLIENT_ID: 'test-client',
+      COGNITO_CLIENT_SECRET: 'test-secret',
       ...env,
     },
     // No stdin. stdout is read for the log lines. stderr goes to this terminal, so a crash of the
