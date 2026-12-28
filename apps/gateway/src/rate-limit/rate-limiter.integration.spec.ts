@@ -12,7 +12,8 @@ import { createLogger } from '@blog/observability';
 import { captureLogger } from '@blog/observability/testing';
 import { createRedisClient, type RedisClient } from '@blog/redis';
 import { createApp, type AppOptions } from '../app.ts';
-import { createRateLimiter, createRedisStore } from './rate-limiter.ts';
+import { createAuthLimiters } from './auth-limits.ts';
+import { createRedisStore } from './rate-limiter.ts';
 
 // What the unit tests can't show: the limiter against a real Redis. The unit tests count in a
 // `MemoryStore` and fake the outage with a store that throws. Here the counts really go through
@@ -50,6 +51,42 @@ function buildGateway(redis: RedisClient, options: Partial<AppOptions> = {}) {
     ...options,
   });
 }
+
+/**
+ * A small app with only `POST /login` behind the real login limits, with its counts in the given
+ * Redis. The gateway has no auth routes yet, so `buildGateway` can't be used for this.
+ */
+function buildLoginApp(redis: RedisClient) {
+  const app = express();
+  // `req.ip` comes from `X-Forwarded-For`, so a test can choose the IP address of each request.
+  app.set('trust proxy', 1);
+  app.use(express.json());
+  app.post(
+    '/login',
+    ...createAuthLimiters({
+      endpoint: 'login',
+      rateLimitStore: (name) => createRedisStore(redis, name),
+      logger: silentLogger,
+    }),
+    (_req, res) => {
+      res.json({ ok: true });
+    },
+  );
+  app.use(errorHandler());
+  return app;
+}
+
+/** Sends one login for Ann from the given IP address. */
+function sendLogin(app: express.Express, ip: string) {
+  return request(app)
+    .post('/login')
+    .set('X-Forwarded-For', ip)
+    .send({ email: 'ann@example.com' });
+}
+
+/** Where Redis keeps Ann's login count: the limiter's prefix, then the SHA-256 of her email. */
+const ANN_LOGIN_KEY =
+  'rl:login-email:71d4f55f72fa128dfb468a1a3901507c804b74316488744d769d7f4b16696476';
 
 /** Starts Redis from `@blog/integration-test-helpers` and a connected Redis client for it. */
 async function startRedisWithClient() {
@@ -177,6 +214,45 @@ describe('rate limiting against a real Redis', () => {
 
     expect(res.status).toBe(429);
   });
+
+  it('shares the count of one email between two gateway instances', async () => {
+    const first = buildLoginApp(redis);
+    const second = buildLoginApp(redis);
+
+    // Someone guesses Ann's password from a new IP address every time, and the requests land on
+    // both gateways in turn. If each gateway had its own count, neither would get past 3, and the
+    // attacker would have 10 guesses instead of 5.
+    for (let i = 1; i <= 5; i++) {
+      const app = i % 2 === 0 ? second : first;
+      await sendLogin(app, `203.0.113.${i}`).expect(200);
+    }
+    const sixth = await sendLogin(second, '203.0.113.6');
+
+    expect(sixth.status).toBe(429);
+  });
+
+  it('stores the email only as a hash', async () => {
+    const app = buildLoginApp(redis);
+
+    await sendLogin(app, '203.0.113.1').expect(200);
+
+    // Everything in Redis after one login: a count for the IP address and one for the email. The
+    // whole list, so a new key that contains the readable email would fail this test too.
+    const keys = await redis.keys('*');
+    expect(keys.sort()).toEqual([ANN_LOGIN_KEY, 'rl:login-ip:203.0.113.1']);
+  });
+
+  it('lets Redis delete the count of an email after 15 minutes', async () => {
+    const app = buildLoginApp(redis);
+
+    await sendLogin(app, '203.0.113.1').expect(200);
+
+    // `ttl` ("time to live") is how many seconds are left until Redis deletes the key. For a key
+    // that is never deleted it answers -1: Ann's 5 logins would then have to last forever.
+    const secondsLeft = await redis.ttl(ANN_LOGIN_KEY);
+    expect(secondsLeft).toBeGreaterThan(0);
+    expect(secondsLeft).toBeLessThanOrEqual(15 * 60);
+  });
 });
 
 describe('rate limiting when Redis goes away and comes back', () => {
@@ -229,33 +305,15 @@ describe('rate limiting when Redis goes away and comes back', () => {
     });
   });
 
-  // ADR 0006: login, signup and password reset will fail closed, because there a missing limit
-  // means unlimited password guessing. No such route exists yet, so a small app with only a
-  // closed limiter and our error middleware, as the login route will have it.
   it('answers 503 while Redis is down when the limiter fails closed', async () => {
-    const app = express();
-    app.get(
-      '/',
-      createRateLimiter({
-        policy: {
-          name: 'login',
-          limit: 5,
-          windowMs: 60_000,
-          failMode: 'closed',
-        },
-        store: createRedisStore(redis, 'login'),
-        logger: silentLogger,
-      }),
-      (_req, res) => {
-        res.json({ ok: true });
-      },
-    );
-    app.use(errorHandler());
+    const app = buildLoginApp(redis);
 
     await stopRedis(container, redis);
 
-    const res = await request(app).get('/');
+    const res = await sendLogin(app, '203.0.113.1');
 
+    // ADR 0006: the auth endpoints fail closed. Letting the login through, as the default limit
+    // does in the test above, would allow unlimited password guesses until Redis is back.
     expect(res.status).toBe(503);
     expect(res.body.code).toBe(ErrorCode.RATE_LIMIT_UNAVAILABLE);
   });
