@@ -149,6 +149,56 @@ describe('resendCodeSchema', () => {
   });
 });
 
+// The tests above only check that a value is refused. These check that the user reads the text for
+// the right rule. With two keys mixed up, someone whose password has no digit would be told to add
+// a symbol. In the schema the texts are only keys; `libs/http` tests how they become sentences.
+describe('the text for a broken rule', () => {
+  it.each([
+    { field: 'password', value: 'Passw1!', key: 'password.tooShort' },
+    { field: 'password', value: 'password1!', key: 'password.uppercase' },
+    { field: 'password', value: 'PASSWORD1!', key: 'password.lowercase' },
+    { field: 'password', value: 'Password!!', key: 'password.digit' },
+    { field: 'password', value: 'Password11', key: 'password.symbol' },
+    { field: 'password', value: ' Password1!', key: 'password.outerSpaces' },
+    { field: 'givenName', value: '   ', key: 'required' },
+    { field: 'familyName', value: 'Ann\nLee', key: 'name.controlCharacters' },
+  ])('is $key for $field "$value"', ({ field, value, key }) => {
+    const result = registerSchema.safeParse({
+      ...VALID_REGISTER_BODY,
+      [field]: value,
+    });
+
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([key]);
+  });
+
+  it('does not ask for removing spaces when the password is empty', () => {
+    const result = registerSchema.safeParse({
+      ...VALID_REGISTER_BODY,
+      password: '',
+    });
+
+    // Every other rule is broken, and the user should read about those.
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'password.tooShort',
+      'password.uppercase',
+      'password.lowercase',
+      'password.digit',
+      'password.symbol',
+    ]);
+  });
+
+  it('is confirmationCode.format for a code that is not six digits', () => {
+    const result = confirmSchema.safeParse({
+      email: 'ann@example.com',
+      confirmationCode: '12345',
+    });
+
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'confirmationCode.format',
+    ]);
+  });
+});
+
 describe('unknown fields', () => {
   it.each([
     {
