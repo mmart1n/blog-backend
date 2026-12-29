@@ -29,6 +29,14 @@ describe('scrubSecrets', () => {
     });
   });
 
+  it('hides the session id and the CSRF value, but not the user id', () => {
+    // Whoever reads a session id in a log could put it into a cookie and be that user. The user id
+    // stays readable: it opens nothing, and without it we couldn't tell whose request failed.
+    expect(
+      scrubSecrets({ sessionId: 'a', csrfToken: 'b', userId: 'ann' }),
+    ).toEqual({ sessionId: CENSOR, csrfToken: CENSOR, userId: 'ann' });
+  });
+
   it('hides the whole value of a secret field, even an object', () => {
     // A secret field never gets walked into: whatever it holds is replaced as a whole.
     expect(scrubSecrets({ token: { value: 'abc', expires: 1 } })).toEqual({
