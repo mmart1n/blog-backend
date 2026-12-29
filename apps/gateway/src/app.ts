@@ -16,6 +16,8 @@ import {
 import { probeRoutes, publicHealthRoutes } from './health/health.routes.ts';
 import type { ReadinessCheck } from './health/health.service.ts';
 import { createRateLimiter } from './rate-limit/rate-limiter.ts';
+import { authRoutes } from './auth/auth.routes.ts';
+import type { Cognito } from './auth/cognito.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -42,19 +44,24 @@ export interface AppOptions {
    */
   logger: Logger;
   /**
-   * Makes the store for one rate limiter, given the limiter's name (`default` now, `login` in
-   * M5): where that limiter keeps its counts. `main.ts` passes one that makes a Redis store, so
-   * every gateway instance shares the counts; tests pass `() => new MemoryStore()`, so they need
-   * no Redis.
+   * Makes the store for one rate limiter, given the limiter's name (for example `default`): where
+   * that limiter keeps its counts. `main.ts` passes one that makes a Redis store, so every gateway
+   * instance shares the counts; tests pass `() => new MemoryStore()`, so they need no Redis.
    *
    * A function rather than a store: each limiter needs its own store (two limiters sharing one
-   * would count into the same keys), and the name is written once, here in `createApp`, next to
-   * its policy. With stores built in `main.ts`, the name would be written in two files that
-   * nothing keeps in step, and every new limiter would need a new option.
+   * would count into the same keys), and the name is written once, next to the limiter's policy.
+   * With stores built in `main.ts`, the name would be written in two files that nothing keeps in
+   * step, and every new limiter would need a new option.
    */
   rateLimitStore: (name: string) => Store;
   /** Requests per minute per IP address under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`). */
   rateLimitDefaultPerMinute: number;
+  /**
+   * The calls to Cognito that the `/api/v1/auth` routes need. `main.ts` passes the real one; tests
+   * pass a stand-in, so they need no Cognito. Required: without it, the app would start fine and
+   * fail only when the first person registers.
+   */
+  cognito: Cognito;
   /**
    * Origins allowed to send writes (the CSRF check): the site's own origin plus any CORS origins.
    * Required, like `logger`: every caller has to say which origins it means, so none can build an
@@ -176,8 +183,8 @@ export function createApp(options: AppOptions): Express {
   //   and CORS answers preflight `OPTIONS` requests itself, so they are never counted.
   // - After the Origin check: a forged write is refused without a trip to Redis.
   // - Before the JSON parser: a request over the limit is refused before its body is read.
-  // Routes added later (login in M5) put their stricter limiter on the route itself, so a login
-  // request counts against both: the default here, and the login limit there.
+  // The auth routes put their stricter limiters on the route itself, so a register request counts
+  // against both: the default here, and the register limits there.
   app.use(
     '/api',
     createRateLimiter({
@@ -201,6 +208,17 @@ export function createApp(options: AppOptions): Express {
   const checks = options.readinessChecks ?? [];
   app.use('/health', probeRoutes(checks));
   app.use('/api/v1/health', publicHealthRoutes(checks));
+  // After everything above, because these routes rely on it: the Origin check has already refused
+  // forms sent from other sites, and the JSON parser has filled `req.body`, where the limit per
+  // email address finds the email. Before the parser, that limiter would see no email at all.
+  app.use(
+    '/api/v1/auth',
+    authRoutes({
+      cognito: options.cognito,
+      rateLimitStore: options.rateLimitStore,
+      logger: options.logger,
+    }),
+  );
 
   // These two always come last, after every route:
   // 1. A request that reaches `notFoundHandler()` matched no route above, so it is a 404. Placed

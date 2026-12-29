@@ -42,6 +42,13 @@ const FAIL_OPEN_MESSAGE = 'Rate limit not checked, Redis unavailable';
 function buildGateway(redis: RedisClient, options: Partial<AppOptions> = {}) {
   return createApp({
     logger: silentLogger,
+    // `createApp` needs it, but no test here calls an auth route, so these do nothing.
+    cognito: {
+      register: () => Promise.resolve(),
+      confirm: () => Promise.resolve(),
+      resendCode: () => Promise.resolve(),
+      shutdown: () => undefined,
+    },
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
     // The real store from `main.ts`, so the key prefix (`rl:default:`) and the Lua script are
@@ -54,7 +61,7 @@ function buildGateway(redis: RedisClient, options: Partial<AppOptions> = {}) {
 
 /**
  * A small app with only `POST /login` behind the real login limits, with its counts in the given
- * Redis. The gateway has no auth routes yet, so `buildGateway` can't be used for this.
+ * Redis. The gateway has no login route yet, so `buildGateway` can't be used for this.
  */
 function buildLoginApp(redis: RedisClient) {
   const app = express();

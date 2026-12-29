@@ -9,6 +9,7 @@ import {
   type RequestLogLine,
 } from '@blog/observability/testing';
 import { createApp, type AppOptions } from './app.ts';
+import type { Cognito } from './auth/cognito.ts';
 
 // These tests check routes, not logging, so the logger writes nothing.
 const silentLogger = createLogger({
@@ -21,9 +22,19 @@ const silentLogger = createLogger({
 // before the test reaches what it is about.
 const TEST_ORIGIN = 'https://localhost';
 
+// Stands in for Cognito: every call succeeds and does nothing. So these tests need no Cognito, and
+// no email is sent. The real calls are tested in `auth/cognito.spec.ts`.
+const fakeCognito: Cognito = {
+  register: () => Promise.resolve(),
+  confirm: () => Promise.resolve(),
+  resendCode: () => Promise.resolve(),
+  shutdown: () => undefined,
+};
+
 const buildApp = (options: Partial<AppOptions> = {}) =>
   createApp({
     logger: silentLogger,
+    cognito: fakeCognito,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
     // Counts in memory, so these tests need no Redis. A new store for every limiter, because
@@ -91,6 +102,7 @@ describe('gateway request logging', () => {
   });
   const app = createApp({
     logger,
+    cognito: fakeCognito,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
     rateLimitStore: () => new MemoryStore(),
@@ -152,10 +164,9 @@ describe('gateway errors', () => {
 // its `reportError` on to the error handler: without that line in `app.ts`, every test of the
 // library would still pass, and no error would ever reach Sentry.
 describe('gateway error reporting', () => {
-  // The gateway has no route that fails yet, so the 5xx comes from the one place that can make
-  // one: the rate limiter's store. A store that fails with our own 503 is passed on unchanged
-  // (the limiter lets our `AppError`s through), so it travels the real path into the error
-  // handler, with no mock of the handler itself.
+  // The 5xx comes from the rate limiter's store. A store that fails with our own 503 is passed on
+  // unchanged (the limiter lets our `AppError`s through), so it travels the real path into the
+  // error handler, with no mock of the handler itself.
   function failingStore(): Store {
     return {
       increment: () =>
@@ -291,6 +302,45 @@ describe('gateway origin check', () => {
   });
 });
 
+// The routes themselves are tested in `auth/auth.routes.spec.ts`. These prove the gateway put them
+// at the right address and in the right place: after the Origin check and the JSON parser, before
+// the 404 handler.
+describe('gateway auth routes', () => {
+  const EMAIL = 'ann@example.com';
+
+  // If the routes stood before the parser, `req.body` would be empty and the answer a 400. If they
+  // stood after the 404 handler, or at another address, it would be a 404.
+  it('serves them under /api/v1/auth, with the body parsed', async () => {
+    const resendCode = vi.fn(fakeCognito.resendCode);
+    const app = buildApp({ cognito: { ...fakeCognito, resendCode } });
+
+    const res = await request(app)
+      .post('/api/v1/auth/resend-code')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: EMAIL });
+
+    expect(res.status).toBe(202);
+    expect(resendCode).toHaveBeenCalledExactlyOnceWith({ email: EMAIL });
+  });
+
+  // Nobody is logged in here, but the check still matters: without it, any website could make its
+  // visitors' browsers register accounts or send codes, each from another IP address, so our limit
+  // per IP address would not stop it.
+  it('refuses a request from another site before Cognito is called', async () => {
+    const resendCode = vi.fn(fakeCognito.resendCode);
+    const app = buildApp({ cognito: { ...fakeCognito, resendCode } });
+
+    const res = await request(app)
+      .post('/api/v1/auth/resend-code')
+      .set('Origin', 'https://evil.com')
+      .send({ email: EMAIL });
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
+    expect(resendCode).not.toHaveBeenCalled();
+  });
+});
+
 // The `cors` package's own tests cover the protocol. These prove the gateway configured it:
 // only listed sites, with cookies, and the headers our FE needs.
 describe('gateway CORS', () => {
@@ -386,8 +436,8 @@ describe('gateway rate limiting', () => {
     },
   );
 
-  // The policy name comes from `app.ts`. Once M5 adds `login`, the FE tells the two limits apart
-  // by this name. The header is on every `/api` response, so one request is enough.
+  // The policy name comes from `app.ts`. The auth routes have limits of their own, and the FE tells
+  // them apart by this name. The header is on every `/api` response, so one request is enough.
   it('names the default limit in RateLimit-Policy', async () => {
     const res = await request(buildApp()).get('/api/v1/health');
 

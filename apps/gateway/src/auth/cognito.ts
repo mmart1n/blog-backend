@@ -327,3 +327,6 @@ export function createCognito({
     },
   };
 }
+
+/** What `createCognito` returns. */
+export type Cognito = ReturnType<typeof createCognito>;

@@ -7,6 +7,7 @@ import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createRedisStore } from './rate-limit/rate-limiter.ts';
 import { tracing } from './instrumentation.ts';
+import { createCognito, createCognitoClient } from './auth/cognito.ts';
 
 // How long the start waits for Redis before it listens without it. Long enough for a Redis that
 // starts at the same time (a few hundred ms locally), short enough that a Redis that is really
@@ -55,6 +56,24 @@ const redis = createRedisClient({
   logger,
 });
 
+// Two parts, both created once and shared by every request: the connection to Cognito, and our own
+// calls on top of it (time limit, circuit breaker, our errors). They are separate variables because
+// both must be closed when the gateway stops, see `shutdownResources` below.
+//
+// Nothing to connect or wait for here, unlike Redis: the first call opens the connection. So the
+// gateway starts even if Cognito is down. Only the auth routes then fail, with a 503.
+const cognitoClient = createCognitoClient({
+  region: config.AWS_REGION,
+  endpoint: config.AWS_ENDPOINT_URL,
+});
+
+const cognito = createCognito({
+  client: cognitoClient,
+  clientId: config.COGNITO_CLIENT_ID,
+  clientSecret: config.COGNITO_CLIENT_SECRET,
+  logger,
+});
+
 // The server comes first and starts listening last. The shutdown needs the server, and the app
 // needs the shutdown's readiness check, so this order gives each of them what it needs. The app
 // itself is created only after the wait for Redis below. And when the first request arrives,
@@ -68,13 +87,24 @@ setServerTimeouts(server);
 // the server is closed, no new command can arrive.
 // - Redis second. A request that is still finishing may still need it (rate limit, and from M5
 //   the session). `close()`, not `destroy()`: it waits for the replies to commands already sent.
+// - Cognito third. First our calls (this stops the circuit breaker's timer), then the connection
+//   under them. `destroy()` waits for nothing, which is safe here: the server is closed, so no
+//   request is still talking to Cognito. The method is marked as `async`, although nothing is
+//   awaited, because `closeFn` must return a promise and these two return nothing.
 const shutdownResources: Resource[] = [
   { name: 'redis', closeFn: () => redis.close() },
+  {
+    name: 'cognito',
+    closeFn: async () => {
+      cognito.shutdown();
+      cognitoClient.destroy();
+    },
+  },
 ];
 
-// - Error reporting third. Like spans, error reports wait in a queue and are sent in the
+// - Error reporting fourth. Like spans, error reports wait in a queue and are sent in the
 //   background, so without this an error from one of the last requests would be lost on a stop.
-//   After the server and Redis, so every request has ended and its error is already queued.
+//   After the server, so every request has ended and its error is already queued.
 //   Sentry and tracing do not depend on each other, so their order is free; in the worst case
 //   the two add about 4 s to a stop, well within the 10 s Docker waits before it kills it.
 if (errorReporter) {
@@ -154,6 +184,7 @@ const app = createApp({
   // own store, under its own key prefix (`rl:default:...`).
   rateLimitStore: (name) => createRedisStore(redis, name),
   rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
+  cognito,
   // Every 5xx goes to Sentry, with the request's correlation id. Without a DSN, nothing is passed
   // and errors are only logged. An arrow function, not `errorReporter.report` on its own: today
   // `report` uses no `this`, so both would work, but if it ever did (say, a class method), the
