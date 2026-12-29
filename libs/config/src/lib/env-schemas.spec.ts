@@ -1,4 +1,5 @@
 import {
+  awsEnvSchema,
   errorReportingEnvSchema,
   originListSchema,
   originSchema,
@@ -196,5 +197,62 @@ describe('errorReportingEnvSchema', () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.message).toContain('local');
+  });
+});
+
+describe('awsEnvSchema', () => {
+  it.each(['http://localhost:4566', 'http://floci:4566'])(
+    'accepts the endpoint %s',
+    (url) => {
+      // The two addresses of Floci: from the Mac (`npm run dev`) and from inside a container
+      // (`npm run stack`). The second host has no dot, which a stricter URL rule could refuse.
+      const result = awsEnvSchema.safeParse({
+        AWS_REGION: 'eu-central-1',
+        AWS_ENDPOINT_URL: url,
+      });
+
+      expect(result.success).toBe(true);
+    },
+  );
+
+  it('accepts a missing endpoint', () => {
+    // This is production: without an endpoint, the AWS SDK calls the real AWS. If the variable were
+    // required, no service could start there.
+    const result = awsEnvSchema.safeParse({ AWS_REGION: 'eu-central-1' });
+
+    // `success` first: a failed parse also has no `data`, so the second line alone would pass.
+    expect(result.success).toBe(true);
+    expect(result.data?.AWS_ENDPOINT_URL).toBeUndefined();
+  });
+
+  it.each([
+    { name: 'no scheme', value: 'localhost:4566' },
+    { name: 'another scheme', value: 'ftp://localhost:4566' },
+    { name: 'no host', value: 'http://' },
+    { name: 'an empty value', value: '' },
+  ])('refuses an endpoint with $name', ({ value }) => {
+    const result = awsEnvSchema.safeParse({
+      AWS_REGION: 'eu-central-1',
+      AWS_ENDPOINT_URL: value,
+    });
+
+    // The path proves that the endpoint is the reason. `success: false` alone would also pass if
+    // something else in the test's input were wrong.
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([
+      ['AWS_ENDPOINT_URL'],
+    ]);
+  });
+
+  it.each([
+    { name: 'a missing', value: undefined },
+    { name: 'an empty', value: '' },
+  ])('refuses $name AWS_REGION', ({ value }) => {
+    // Two cases, because they fail for different reasons: a missing value is not a text at all,
+    // while an empty one (`AWS_REGION=` in `.env`) is a text, and only `.min(1)` refuses it.
+    const result = awsEnvSchema.safeParse({ AWS_REGION: value });
+
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([
+      ['AWS_REGION'],
+    ]);
   });
 });

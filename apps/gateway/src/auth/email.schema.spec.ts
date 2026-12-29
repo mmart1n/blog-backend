@@ -1,4 +1,4 @@
-import { emailSchema } from './email.ts';
+import { emailSchema } from './email.schema.ts';
 
 describe('emailSchema', () => {
   it.each([

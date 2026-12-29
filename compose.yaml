@@ -213,6 +213,14 @@ services:
       # password comes from `.env` (compose fills in `${...}`, unlike Node's `--env-file`); `:?`
       # stops compose with that message if it is missing, instead of sending an empty password.
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      # Floci, our local AWS, by its service name, for the same reason as `redis` above. On real AWS
+      # this variable is not set, and the gateway calls the real Cognito.
+      AWS_ENDPOINT_URL: http://floci:4566
+      # The same two values that the `floci` service above gets, from the same `.env`. Floci creates
+      # the app client with them, so the gateway's secret always matches the one Cognito knows.
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:?set COGNITO_CLIENT_ID in .env}
+      COGNITO_CLIENT_SECRET: ${COGNITO_CLIENT_SECRET:?set COGNITO_CLIENT_SECRET in .env}
       # Inside the compose network Jaeger is reached by its service name, not `localhost`
       # (inside the container, `localhost` would be the gateway itself).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318

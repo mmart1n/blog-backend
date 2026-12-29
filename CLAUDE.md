@@ -2,7 +2,7 @@
 
 Backend Nx monorepo for a public demo blog. It exists to show production-grade practice, so favour clarity and standard patterns over cleverness and feature count. The FE (Angular SSR, Nx) and infra (Terraform) live in separate repos.
 
-Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010). M4 done (shared foundations: errors, validation, edge security, rate limiting, Node runtime, observability, resilience, safe fetch; ADR 0012 to 0023). In progress: M5, auth (local Cognito is ready, ADR 0025).
+Status: M1 done (Nx skeleton, `libs/config`, gateway skeleton, Floci spike in ADR 0003). M2 done (CI, ADR 0004). M3 done (compose with two start modes, nginx HTTPS edge proxy, gateway image, Trivy; ADR 0008, 0009, 0010). M4 done (shared foundations: errors, validation, edge security, rate limiting, Node runtime, observability, resilience, safe fetch; ADR 0012 to 0023). In progress: M5, auth (done: local Cognito, ADR 0025; auth rate limits, ADR 0018; register, confirm and resend code, ADR 0026).
 
 ## Product scope (do not expand without asking)
 The goal is to show each production technology once, with the bare minimum of features (ADR 0005).
@@ -51,7 +51,8 @@ Parity: the same containers and env var names run locally and in prod; only endp
 - `openapi.json` is generated from the zod schemas and published as a CI artifact. Swagger UI is on locally and in dev only, never in prod. `npm run token:admin` / `token:user` print a Cognito JWT for its Authorize button.
 
 ## Auth
-- Gateway talks to Cognito server-side. Tokens stay in a Redis session and never reach the browser.
+- Gateway talks to Cognito server-side. Tokens stay in a Redis session and never reach the browser. `apps/gateway/src/auth/cognito.ts` is the only file that knows Cognito's error names; the rest sees our own errors.
+- Registration (ADR 0026): `POST /api/v1/auth/register` (202), `/confirm` (204) and `/resend-code` (202), all without a body. No answer may show whether an email is registered: a taken email gets the same 202, and every refused code is `400 AUTH_CODE_INVALID`. Cognito down: `503 AUTH_UNAVAILABLE`. Calls to Cognito are never retried. The password rules exist twice, in `auth.schemas.ts` and in the user pool, and ours must never be looser.
 - Two cookies: HttpOnly `__Host-sid` (opaque session id) and readable `__Host-csrf` (random value, also sent as `X-CSRF-Token` on writes). Both are re-issued with new values on login.
 - Valid only if both cookies exist and match the session. If either is missing or mismatched, clear both and return `401 AUTH_SESSION_INVALIDATED`. This also makes offline logout work: the FE deletes `csrf`, and the next request kills the session.
 - Idle TTL is 24h, sliding. Any authenticated request or `POST /api/v1/auth/heartbeat` resets it and re-issues both cookies. Absolute cap is 365 days (Cognito refresh token validity), so a daily visitor stays logged in well past 6 months.
@@ -91,7 +92,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 
 ## Commands (fill in as milestones land)
 - Start everything, restart on save: `npm run dev` (infra, then every `serve` target with `node --watch`; Ctrl+C stops the services and leaves the infra running)
-- Start / stop local infra (Postgres, Redis, Floci, Mailpit, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`, and compose not without the Cognito values). Wipe data: `docker compose down --volumes` (Postgres and Cognito; how to wipe only one is at the top of `compose.yaml`)
+- Start / stop local infra (Postgres, Redis, Floci, Mailpit, Jaeger, HTTPS proxy): `npm run infra:up` / `npm run infra:down` (needs `.env`, copy `.env.example`; the gateway will not start without its `PUBLIC_ORIGIN`, and neither the gateway nor compose without the Cognito values; without `AWS_ENDPOINT_URL`, `nx serve` would call the real AWS instead of Floci). Wipe data: `docker compose down --volumes` (Postgres and Cognito; how to wipe only one is at the top of `compose.yaml`)
 - Local Cognito: Floci creates the user pool and an admin at the first start (`docker/floci/ready.d/01-cognito.sh`, ADR 0025). Admin login: `LOCAL_ADMIN_EMAIL` and `LOCAL_ADMIN_PASSWORD` in `.env`. Registered users survive a restart. A change in the script, or of these values, only counts after wiping the `blog_floci-data` volume
 - Read the emails (sign-up and password reset codes): Mailpit at http://localhost:8025. Nothing is ever delivered, so any address works
 - Local HTTPS certificate for `https://localhost` (once, needs mkcert): `npm run certs`

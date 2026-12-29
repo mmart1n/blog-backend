@@ -141,3 +141,31 @@ export const errorReportingEnvSchema = z.object({
   // quietly creating a fourth environment in Sentry that no filter or alert covers.
   SENTRY_ENVIRONMENT: z.enum(['local', 'dev', 'prod']).default('local'),
 });
+
+/** Where the AWS services are, for every service of ours that calls one (Cognito, S3, SQS, ...). */
+export const awsEnvSchema = z.object({
+  // For example `eu-central-1`. No default on purpose: with a wrong region, the service would start
+  // and then fail at its first AWS call.
+  // `.min(1)`, because `AWS_REGION=` in `.env` is an empty text, not a missing value, and a plain
+  // `z.string()` accepts an empty text.
+  AWS_REGION: z.string().min(1),
+  // The address to send AWS calls to instead of the real AWS. Two cases:
+  // - Locally it is Floci, our local AWS: `http://localhost:4566`, or `http://floci:4566` from
+  //   inside a container.
+  // - On real AWS it is not set. The AWS SDK then finds the right address from the region.
+  // The name is the standard AWS one, so anyone who knows the AWS tools recognises it.
+  AWS_ENDPOINT_URL: z
+    .url({
+      // `http` or `https` only. Refuses `localhost:4566`, which a URL parser reads as the scheme
+      // `localhost`. `http` is allowed because Floci has no certificate.
+      protocol: /^https?$/,
+      // A real host name is required, so `http://` with no host is refused.
+      hostname: z.regexes.hostname,
+      // The rule and an example, so a typo gives a startup error that says how to fix it.
+      error:
+        'must be an http:// or https:// URL with a host, such as http://localhost:4566',
+    })
+    // Not set is fine (real AWS). Set but empty (`AWS_ENDPOINT_URL=`) is refused: it is more likely
+    // a forgotten value, and local calls would then go to the real AWS without anyone noticing.
+    .optional(),
+});

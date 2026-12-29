@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Request } from 'express';
-import { emailSchema } from '../auth/email.ts';
+import { emailSchema } from '../auth/email.schema.ts';
 
 /** The key to count a request's email under, or `undefined` if it has no valid email. */
 export function emailKey(req: Request): string | undefined {
