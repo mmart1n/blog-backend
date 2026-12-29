@@ -82,7 +82,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - TypeScript strict. No `any` without a comment explaining why.
 - Service layering: `routes, controller, service, repository`. Controllers hold no business logic.
 - Controllers, services and repositories are plain exported functions, not classes. Dependencies (repository, Redis client, checks) are passed as arguments or built by a small `createXxx({ deps })` factory, never module-level state. Classes only where something holds state or needs inheritance (`AppError` subclasses, circuit breaker).
-- Validate every external input with zod at the edge.
+- Validate every external input with zod at the edge. Never write an error text into a request schema: it would beat the translated one and be English for everyone. A rule whose zod text would not help a user (above all a `.regex`) names one of ours with `validationText('...')`; the EN and BG texts are in `libs/http/src/lib/validation/validation-texts.ts` (ADR 0013).
 - Typed `AppError` subclasses, one error middleware, no stack traces to clients. Structured pino logs with trace id and correlation id.
 - Prisma: one schema per service that owns SQL data. Migrations are committed and never edited once applied. Production only runs `prisma migrate deploy`, as its own step before the service starts, never inside app startup.
 - Migrations must work with the previous release still running (expand, then contract): add the new column or table first, switch the code over in a later release, and remove the old one only after that.

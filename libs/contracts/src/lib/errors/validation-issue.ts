@@ -30,7 +30,8 @@ export const validationIssueSchema = z.object({
   // zod's issue code (`too_small`, `invalid_type`, `unrecognized_keys`, ...). A plain string, not
   // an enum: zod can add codes in a minor update, and a client must not break when it does.
   code: z.string(),
-  // The message for people, in the request's language (zod's own EN and BG messages).
+  // The message for people, in the request's language: zod's own, or a text of ours where zod's
+  // would not help a user.
   detail: z.string(),
 });
 
