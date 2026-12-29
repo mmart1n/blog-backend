@@ -28,10 +28,10 @@ From M6 on, opening one post is a chain of calls: gateway to blog, blog to users
 | `resetTimeoutMs` | 30 s | Enough for a crashed service to restart, without showing errors for minutes after it is back |
 
 ## Consequences
-- Nothing uses the library yet. The first users are the gRPC calls in M6.
+- The first user is the gateway's calls to Cognito (M5), with settings of their own: no retries, and 5 s instead of 1 ([ADR 0026](0026-registration.md)). The gRPC calls follow in M6.
 - The 200 ms behind the timeouts is an estimate, because there are no real calls to measure yet. Check the numbers against the traces in Jaeger once M6 runs.
 - The timeout works only if the call uses the signal it is given. Code that ignores it can hang for as long as it likes, and the breaker does not notice.
-- `CircuitOpenError` and `TimeoutError` are not `AppError`s, so a route that lets them through answers 500. M6 must turn them into a 503 with its own error code, and decide whether each refused call is reported to Sentry: every 5xx is, and an open breaker during an outage could use up the monthly quota (ADR 0021).
+- `CircuitOpenError` and `TimeoutError` are not `AppError`s, so a route that lets them through answers 500. The Cognito calls turn them into `503 AUTH_UNAVAILABLE`. M6 must do the same for gRPC, with its own error code, and decide whether each refused call is reported to Sentry: every 5xx is, and an open breaker during an outage could use up the monthly quota (ADR 0021).
 - Retries belong to one layer only. If the gateway and blog both try 3 times, one click becomes up to 9 calls to users. M6 decides which layer retries.
 - Every instance of a service has its own breaker and has to find out about an outage by itself. That is normal: a shared state in Redis would make every call depend on Redis.
 - This does not protect against a user who sends the same write twice because our answer got lost. That needs an idempotency key, to be discussed with the first writes (M7, M9).

@@ -25,16 +25,18 @@ through, in order. Step 6.2 runs when the gateway is told to stop.
 | #   | What                                                                                                    | Why                                                                                              |
 | --- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 1.1 | Only `libs/config` reads `process.env` (ESLint rule)                                                    | One place where every value is validated; nothing reads an unchecked variable                   |
-| 1.2 | zod schemas: shared pieces (`baseEnvSchema`, `httpServerEnvSchema`, `redisEnvSchema`, `originSchema`, `originListSchema`) combined per service | Four services share the rules, and each lists only what it uses                                  |
+| 1.2 | zod schemas: shared pieces (`baseEnvSchema`, `httpServerEnvSchema`, `redisEnvSchema`, `awsEnvSchema`, `originSchema`, `originListSchema`) combined per service; the two Cognito values are the gateway's own | Four services share the rules, and each lists only what it uses                                  |
 | 1.3 | Strings are converted (`PORT` to a number, `CORS_ALLOWED_ORIGINS` to an array)                          | The rest of the code gets typed values                                                           |
-| 1.4 | Defaults only where a wrong value is harmless; `PUBLIC_ORIGIN` and `REDIS_URL` are required             | A wrong default origin would refuse every write without any error message; a guessed Redis address would only fail at the first command |
+| 1.4 | Defaults only where a wrong value is harmless; `PUBLIC_ORIGIN`, `REDIS_URL`, `AWS_REGION`, `COGNITO_CLIENT_ID` and `COGNITO_CLIENT_SECRET` are required | A wrong default origin would refuse every write without any error message; a guessed Redis address would only fail at the first command, and a missing Cognito value when the first person registers |
+| 1.4.1 | `AWS_ENDPOINT_URL` is optional: Floci's address locally, not set on AWS                              | Without it, the AWS SDK finds the real address by the region                                     |
 | 1.5 | `REDIS_URL` must be `redis://` or `rediss://` (TLS) with a host                                         | It holds the password, so its error message names the rule, never the value                      |
 | 1.6 | Invalid values stop the start with a `ConfigError` that lists every bad variable by name, never its value | Fails at startup instead of on some later request; values can be secrets                       |
 | 1.7 | The result is frozen                                                                                    | Nothing can change the config after it was validated                                             |
 
 Gateway variables: `NODE_ENV`, `LOG_LEVEL`, `PORT`, `PUBLIC_ORIGIN`, `CORS_ALLOWED_ORIGINS`,
-`TRUST_PROXY_HOPS`, `REDIS_URL`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `OTEL_EXPORTER_OTLP_ENDPOINT`,
-`SENTRY_DSN`, `SENTRY_ENVIRONMENT`.
+`TRUST_PROXY_HOPS`, `REDIS_URL`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `AWS_REGION`, `AWS_ENDPOINT_URL`,
+`COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_DSN`,
+`SENTRY_ENVIRONMENT`.
 
 ## 2. Create the logger (`libs/observability`, `logging/logger.ts`)
 
@@ -56,7 +58,7 @@ Done right after the logger, so errors in the rest of startup are caught and rep
 
 | #   | What                                                                       | Why                                                                                              |
 | --- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 3.1 | Only with `SENTRY_DSN`: `startErrorReporting` starts Sentry, errors only, tagged `service: gateway`, environment from `SENTRY_ENVIRONMENT` (ADR 0021). Without it, nothing is started | Nothing leaves the machine in tests, CI or a fresh clone |
+| 3.1 | Only with `SENTRY_DSN`: `startErrorReporting` starts Sentry, errors only, tagged `service: gateway`, environment from `SENTRY_ENVIRONMENT` ([ADR 0021](../decisions/0021-error-reporting.md)). Without it, nothing is started | Nothing leaves the machine in tests, CI or a fresh clone |
 | 3.1.1 | Only the integrations we chose (`defaultIntegrations: false`), no request data (`dataCollection` off), every event scrubbed of secrets (`beforeSend`) | The defaults would send request bodies, headers, source code and local variables |
 | 3.1.2 | Each event carries the trace id of the active span (`openTelemetryIntegration`) | An error in Sentry leads to its trace in Jaeger |
 | 3.2 | `uncaughtException`: an error was thrown and nothing caught it            |                                                                                                  |
@@ -65,15 +67,16 @@ Done right after the logger, so errors in the rest of startup are caught and rep
 | 3.5 | With Sentry on (3.1): the crash is reported, and the process waits for the send, at most 2 s, whether it works, times out or fails | `report` only queues; exiting at once would lose the report of the crash |
 | 3.6 | Then exit 1, without a graceful shutdown                                   | After an unexpected error the process may be broken; Docker or Kubernetes start a fresh one. Once a handler is registered, Node no longer exits by itself |
 
-## 4. Create the Redis client and the HTTP server (`libs/redis`, `node:http`)
+## 4. Create the Redis client, the Cognito client and the HTTP server (`libs/redis`, `apps/gateway/src/auth/cognito.ts`, `node:http`)
 
 | #   | What                                                         | Why                                                                                     |
 | --- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | 4.1 | One Redis client (`createRedisClient`, named `gateway`), not connected yet; it connects in 8.1 | The shutdown (6) must know it first. One client for all requests: Redis runs commands one after another, so no pool |
-| 4.2 | Commands fail at once while Redis is unreachable (`ClientOfflineError`), never wait | Otherwise every request that uses Redis would hang for the whole outage (ADR 0017)     |
+| 4.2 | Commands fail at once while Redis is unreachable (`ClientOfflineError`), never wait | Otherwise every request that uses Redis would hang for the whole outage ([ADR 0017](../decisions/0017-redis-client.md))     |
 | 4.3 | Connection errors are logged, never thrown: the first of an outage at `error`, the retries at `debug`; `Connected to Redis` at `info` when it is back | An unhandled `'error'` event would crash the service; one line per retry (every 2 s) would flood the logs and Sentry |
 | 4.4 | Reconnects by itself, forever, waiting up to 2 s plus some random jitter between attempts | A Redis restart needs no gateway restart; the jitter keeps replicas from all reconnecting at the same moment |
-| 4.5 | A plain Node server, created after the client; `listen` comes last (11) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
+| 4.4.1 | The connection to Cognito (`createCognitoClient`), and our calls on top of it (`createCognito`): 5 s time limit, one circuit breaker for all calls, no retries ([ADR 0026](../decisions/0026-registration.md)). Nothing connects yet: the first call does | All requests share one breaker, so it notices an outage. The gateway starts even while Cognito is down; only the auth routes then answer 503. Unlike Redis (4.4), nothing reconnects in the background: every request simply tries again, so the routes work as soon as Cognito is back, or up to 30 s later if the breaker is open |
+| 4.5 | A plain Node server, created after the clients; `listen` comes last (11) | The shutdown needs the server, the app needs the shutdown's readiness check, and the first request finds everything ready |
 
 ## 5. Set the server timeouts (`libs/http`, `server/server-timeouts.ts`)
 
@@ -105,7 +108,7 @@ balancer stops sending new requests.
 | 6.2.4 | Waits for the drain delay (0 by default)                                                             | Behind a load balancer, it keeps serving until the balancer has noticed the 503. Our nginx checks no readiness, so 0 |
 | 6.2.5 | Closes the server: accepts no new connections and waits for the requests in progress to finish; skipped if it never listened (stopped during 8.1) | A user who saves something during a deploy gets an answer, not an error. A server that never listened has nothing to close, and the stop still exits 0 |
 | 6.2.6 | Closes idle connections every 100ms while the server is closing                                     | A connection that becomes idle after `close()` would otherwise stay open for 65s (5.1) and hit the deadline |
-| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`; then, with Sentry on, error reporting, with `close(2 s)`, where "not everything sent in time" counts as a failure; then, with tracing on, the SDK, with `shutdown()` | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them. The SDK goes last, because it sends the spans of everything before it, the Redis commands included |
+| 6.2.7 | Then closes the `resources` one by one, in order: Redis, with `close()`; then Cognito, first our calls (`shutdown()`, stops the breaker's timer), then the connection (`destroy()`; no request is using it any more); then, with Sentry on, error reporting, with `close(2 s)`, where "not everything sent in time" counts as a failure; then, with tracing on, the SDK, with `shutdown()` | They are still needed by the requests that are finishing. `close()` lets commands already sent get their answers; `destroy()` would drop them. The SDK goes last, because it sends the spans of everything before it, the Redis commands included |
 | 6.2.8 | One failure is logged, and the remaining resources are still closed                                  | One broken resource does not leave the others open                                                    |
 | 6.2.9 | Exits 0, or 1 if anything failed to close; only one exit happens                                    | The deadline and the normal path cannot both exit                                                     |
 
@@ -143,11 +146,12 @@ Middleware runs in the order it is registered. This is also the path every reque
 | 9.7  | Origin check (CSRF): every method except the safe ones (GET, HEAD, OPTIONS; why in [9.7 in detail](#97-in-detail-safe-methods)) needs an `Origin` exactly equal to `PUBLIC_ORIGIN` or a CORS origin, otherwise `403 ORIGIN_NOT_ALLOWED`; a missing `Origin` is refused | Stops another site from making the user's browser send writes with our cookies, login CSRF included. Exact match: a "starts with" check would let in `https://localhost.evil.com` |
 | 9.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute per IP address (`req.ip` from 9.2), counted in Redis under `rl:default:<ip>` | Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
 | 9.8.1 | Every `/api` response carries `RateLimit` and `RateLimit-Policy`; over the limit: `429 RATE_LIMITED` problem+json with `Retry-After` | The FE knows how much is left and when to retry |
-| 9.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage (ADR 0006). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
+| 9.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage ([ADR 0006](../decisions/0006-security-policy.md)). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
 | 9.8.3 | After 9.7, before 9.9                                                                                                 | A forged write is refused without a trip to Redis; a request over the limit is refused before its body is read |
 | 9.8.4 | Once, when the limiter is created: its store loads its Lua script into Redis (`SCRIPT LOAD`). If Redis is down then, one `error` line per limiter, and the store loads the script on the first request once Redis is back (it also does after a Redis restart, `NOSCRIPT`) | Calling the script by its hash (`EVALSHA`) saves sending it with every request. The reload means no gateway restart is ever needed for it |
 | 9.9  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 9.7, so a forged request is refused before its body is read |
 | 9.10 | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [9.10 in detail](#910-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
+| 9.10.1 | Auth routes under `/api/v1/auth`: `POST /register`, `/confirm`, `/resend-code` (what each one does, step by step, in [9.10.1 in detail](#9101-in-detail-auth-routes)) | After 9.7, so another site can't send them, and after 9.9, because the limit per email reads the email from the parsed body |
 | 9.11 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
 | 9.12 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
 | 9.12.1 | Our `AppError`s are sent as they are. Body parser errors by `type`: bad JSON 400 `MALFORMED_JSON`, a too-large body 413, an unknown `Content-Encoding` or `charset` 415. A path value the router cannot decode (broken `%` escape) 400 `MALFORMED_URL`. Any other client error from the parser (4xx with `expose: true`: cut-off body, wrong `Content-Length`, corrupt gzip) keeps its 4xx as `BAD_REQUEST`. Anything else is a 500 without details | A client's bad request is never a 500. An unknown error's message can leak SQL, paths or host names |
@@ -262,12 +266,38 @@ restart fixes, such as a stuck process.
 Why readiness does not check Redis either: readiness is for problems of one replica, so traffic can
 go to the others. Every replica shares the same Redis, so a Redis outage would make all of them
 "not ready" at once, and the whole site would go down, even pages that do not need Redis. The
-gateway stays ready instead, and only the features that use Redis fail (ADR 0017, ADR 0006).
+gateway stays ready instead, and only the features that use Redis fail ([ADR 0017](../decisions/0017-redis-client.md), [ADR 0006](../decisions/0006-security-policy.md)).
 
 Why the probes live at `/health/*`, outside `/api`: the edge proxy forwards only `/api/*` to the
 gateway. The probes are therefore reachable only from inside (Docker and Kubernetes call the
 container directly), and nobody on the internet can call them or learn from them. Anyone who wants
 the public status uses `/api/v1/health`.
+
+### 9.10.1 in detail: auth routes
+
+What a request goes through on its route (`auth/auth.routes.ts`), after everything in 9.1 to 9.9. The
+first step that refuses it ends it; the later ones never run.
+
+| Step | What                                                                 | If it refuses                                             |
+| ---- | -------------------------------------------------------------------- | --------------------------------------------------------- |
+| 1    | Limit per IP address, counted in Redis under `rl:<endpoint>-ip:<ip>` | `429 RATE_LIMITED`; Redis down: `503 RATE_LIMIT_UNAVAILABLE` (fails closed, unlike 9.8.2) |
+| 2    | Limit per email, counted under `rl:<endpoint>-email:<SHA-256 of the cleaned email>`. Skipped if the body has no valid email: step 3 refuses it anyway | The same two |
+| 3    | The controller checks the body with a strict zod schema and cleans it (trims the email and makes it lowercase) | `400 VALIDATION_FAILED`; Cognito is not called |
+| 4    | `cognito.ts` calls Cognito, through the time limit and the breaker (4.4.1) | Depends on the route, see the next table; no answer, or the breaker is open: `503 AUTH_UNAVAILABLE` |
+| 5    | The controller answers with a status and no body                     |                                                           |
+
+| Route               | Limit, per IP address and per email | Answer | What Cognito may say without the visitor noticing                    |
+| ------------------- | ----------------------------------- | ------ | -------------------------------------------------------------------- |
+| `POST /register`    | 5 in 15 minutes                     | 202    | The email is taken; or the email with the code could not be sent     |
+| `POST /confirm`     | 5 in 15 minutes                     | 204    | Nothing. Every refused code is the same `400 AUTH_CODE_INVALID`      |
+| `POST /resend-code` | 3 in an hour                        | 202    | Nobody with this email waits for a code; or the email could not be sent |
+
+The visitor doesn't learn these, because they would show who is registered ([ADR 0026](../decisions/0026-registration.md)). They are in
+the log instead: `info` for a taken email or when nobody waits, `warn` for an email that could not be
+sent. The email address itself is never in the line.
+
+An error from Cognito that we don't expect, a wrong client secret included, is a 500 and goes to
+Sentry (9.12.4.1).
 
 ### 9.12.3 in detail: `negotiateLocale`
 
@@ -307,6 +337,7 @@ set to Bulgarian. Supported: `en` and `bg`. The matching is done by Express
 | The healthcheck calls `/health/ready` with Node's `fetch`                       | The distroless image has no shell, curl or wget                              |
 | `REDIS_URL` points at the host `redis`, not `localhost`; no `depends_on`         | Inside its container, `localhost` is the gateway itself. No start order is needed, because the gateway tolerates a late Redis (8.2) |
 | `stop_grace_period: 15s`                                                        | Longer than the 10s shutdown deadline (6.2.3)                                |
+| `AWS_ENDPOINT_URL: http://floci:4566`                                           | The `floci` container plays Cognito, for the same reason as `REDIS_URL`. The client id and secret come from the same `.env` values that Floci creates its app client with, so they always match |
 | `OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318`                               | Tracing on (0), sending to the `jaeger` container by its service name, for the same reason as `REDIS_URL` |
 | `SENTRY_DSN:` with no value; `SENTRY_ENVIRONMENT` defaults to `local`            | Passed through only if set in `.env` or the shell: Sentry on (3.1) for whoever has a DSN, off for everyone else |
 | The image's `CMD` starts Node with `--enable-source-maps`                        | Stack traces in the logs and in Sentry name the `.ts` file and line, not the compiled `dist/*.js` |

@@ -125,3 +125,33 @@ For the FE: show "Too many attempts, try again in N minutes" with N from `Retry-
 The server cannot check the rate limit right now, and this endpoint refuses rather than run without one. Only endpoints that would be dangerous without a limit do this: login, registration, confirming an account, resending the code, password reset and new translations. Everything else keeps working during the outage. Nothing was processed, so sending the same request again is safe.
 
 For the FE: show "This is unavailable right now, try again in a moment". The cause is on the server side, so there is nothing for the user to fix.
+
+## AUTH_CODE_INVALID
+
+**Status:** 400
+
+The confirmation code from the email was not accepted. The answer is the same for every reason, on purpose:
+- the code is wrong
+- the code is too old, or a newer one was sent (only the newest works)
+- there were too many wrong codes for this account
+- the account is already confirmed
+- no account has this email
+
+With a different answer for the last two, anyone could find out who is registered (ADR 0026).
+
+A code that is not six digits gets `VALIDATION_FAILED` instead.
+
+For the FE: show "Wrong or expired code", with links to send a new code and to log in. The second one is for users who have already confirmed, for example in another tab.
+
+## AUTH_UNAVAILABLE
+
+**Status:** 503
+
+The service that keeps the accounts (Cognito) is down or did not answer in time. The rest of the API keeps working.
+
+Unlike with `RATE_LIMIT_UNAVAILABLE`, the request may have been processed: perhaps only the answer got lost. Sending it again does no harm. But if the first request did go through, the second answer can be surprising:
+- **register**: 202, as usual. No second account is created, and no second email is sent. If no code has arrived, ask for a new one.
+- **confirm**: `AUTH_CODE_INVALID`, because the account is already confirmed. The user can log in.
+- **resend code**: 202, but there may now be two emails. Only the code in the newest one works.
+
+For the FE: show "This is unavailable right now, try again in a moment", and let the user decide when. Do not retry automatically: every try counts against the rate limit, and there are only 3 or 5.
