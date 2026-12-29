@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { Locale } from '@blog/contracts';
 
 /**
- * zod's built-in messages for each of our languages. zod 4 ships them (Bulgarian included), so
- * validation messages are translated without a single string of our own.
+ * zod's built-in messages for each of our languages. zod 4 ships them (Bulgarian included), so we
+ * write our own only where zod's would not help a user (`validation-texts.ts`).
  *
  * Each `localeError` is an "error map": the function zod calls to turn a problem into a sentence.
  * `parseRequest` passes the one for the request's language to each parse. `z.config()` would set

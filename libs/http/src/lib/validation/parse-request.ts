@@ -2,11 +2,13 @@ import type { Request } from 'express';
 import type { z } from 'zod';
 import {
   requestPartSchema,
+  type Locale,
   type RequestPart,
   type ValidationIssue,
 } from '@blog/contracts';
 import { ValidationError } from '../errors/app-error.ts';
 import { negotiateLocale } from '../i18n/negotiate-locale.ts';
+import { translateMessage } from './validation-texts.ts';
 import { ZOD_ERROR_MAPS } from './zod-locales.ts';
 
 /** A zod schema for each part of the request the endpoint reads; parts left out are not read. */
@@ -45,7 +47,8 @@ export function parseRequest<S extends RequestSchemas>(
   // zod's own messages, in the request's language. Passed to each parse rather than set globally
   // with `z.config`: requests in different languages run at the same time, and a global setting
   // would be whatever the last one set.
-  const errorMap = ZOD_ERROR_MAPS[negotiateLocale(req)];
+  const locale = negotiateLocale(req);
+  const errorMap = ZOD_ERROR_MAPS[locale];
   const issues: ValidationIssue[] = [];
   const parsed: Partial<Record<RequestPart, unknown>> = {};
 
@@ -62,7 +65,9 @@ export function parseRequest<S extends RequestSchemas>(
       parsed[part] = result.data;
     } else {
       issues.push(
-        ...result.error.issues.flatMap((issue) => toIssues(part, issue)),
+        ...result.error.issues.flatMap((issue) =>
+          toIssues(part, issue, locale),
+        ),
       );
     }
   }
@@ -87,6 +92,7 @@ export function parseRequest<S extends RequestSchemas>(
 function toIssues(
   part: RequestPart,
   issue: z.core.$ZodIssue,
+  locale: Locale,
 ): ValidationIssue[] {
   if (issue.code === 'unrecognized_keys') {
     return issue.keys.map((key) => ({
@@ -102,7 +108,9 @@ function toIssues(
       in: part,
       pointer: toPointer(issue.path),
       code: issue.code,
-      detail: issue.message,
+      // Usually zod's sentence, already translated by the error map. If the schema named one of our
+      // own texts, the message is only its key (`password.uppercase`) and becomes the text here.
+      detail: translateMessage(issue.message, locale),
     },
   ];
 }

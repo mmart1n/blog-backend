@@ -3,12 +3,18 @@ import request from 'supertest';
 import { z } from 'zod';
 import { errorHandler } from '../errors/error-handler.ts';
 import { parseRequest } from './parse-request.ts';
+import { validationText } from './validation-texts.ts';
 
 const schemas = {
   params: z.strictObject({ id: z.uuid() }),
   query: z.strictObject({ page: z.coerce.number().int().min(1) }),
   body: z.strictObject({ title: z.string().min(3), tags: z.array(z.string()) }),
 };
+
+// Two rules for one field: the first with zod's text, the second with one of ours.
+const passwordSchema = z.strictObject({
+  password: z.string().min(3).regex(/[0-9]/, validationText('password.digit')),
+});
 
 // A request that passes every schema. Tests start from these and break one thing at a time:
 // `{ ...validBody, title: 'x' }`, or a different id in the URL.
@@ -23,6 +29,9 @@ const app = express();
 app.use(express.json());
 app.post('/items/:id', (req, res) => {
   res.json(parseRequest(req, schemas));
+});
+app.post('/passwords', (req, res) => {
+  res.json(parseRequest(req, { body: passwordSchema }));
 });
 app.use(errorHandler());
 
@@ -158,4 +167,45 @@ describe('parseRequest', () => {
       }),
     ]);
   });
+
+  // `x` breaks both rules of the schema. One names a text of ours, the other leaves it to zod, so
+  // the answer must contain one of each, both in the language of the request. If the key were not
+  // replaced, the user would read "password.digit".
+  // `code` stays zod's: having our own text must not change what the FE can check for.
+  it.each([
+    {
+      language: 'en',
+      zodText: 'Too small: expected string to have >=3 characters',
+      ourText: 'Add a digit',
+    },
+    {
+      language: 'bg',
+      zodText: 'Твърде малко: очаква се string да съдържа >=3 символа',
+      ourText: 'Добавете цифра',
+    },
+  ])(
+    'uses our own text where the schema names one ($language)',
+    async ({ language, zodText, ourText }) => {
+      const response = await request(app)
+        .post('/passwords')
+        .set('Accept-Language', language)
+        .send({ password: 'x' });
+      const problem = response.body as ValidationProblem;
+
+      expect(problem.errors).toEqual([
+        {
+          in: 'body',
+          pointer: '#/password',
+          code: 'too_small',
+          detail: zodText,
+        },
+        {
+          in: 'body',
+          pointer: '#/password',
+          code: 'invalid_format',
+          detail: ourText,
+        },
+      ]);
+    },
+  );
 });

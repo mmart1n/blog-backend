@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { validationText } from '@blog/http';
 import { emailSchema } from './email.schema.ts';
 
-// None of the rules below has an error text of its own, on purpose. zod's texts come in English or
-// Bulgarian, depending on the request. A text written here would always be English.
+// Never write an error text directly into a rule below: it would be English for everyone, also for
+// someone who reads the site in Bulgarian. `validationText` names a text that we have in both
+// languages. A rule without it gets zod's own text, which is translated too.
 
 /** A new password. The same rules as in the user pool (docker/floci/ready.d/01-cognito.sh). */
 // Why check them here, when Cognito checks them too? Because Cognito's answer gives away who is
@@ -17,31 +19,36 @@ const passwordSchema = z
   .string()
   // No `.trim()`: it would change the password without telling the user. The last rule below
   // refuses spaces at the ends instead.
-  .min(8)
+  .min(8, validationText('password.tooShort'))
   // The longest password that Cognito accepts.
   .max(256)
   // One `.regex` per rule, not one big one: zod then lists every broken rule in one answer, so the
   // user can fix all of them at once.
-  .regex(/[A-Z]/)
-  .regex(/[a-z]/)
-  .regex(/[0-9]/)
+  .regex(/[A-Z]/, validationText('password.uppercase'))
+  .regex(/[a-z]/, validationText('password.lowercase'))
+  .regex(/[0-9]/, validationText('password.digit'))
   // The symbols that Cognito counts as symbols. "Anything that is not a letter or a digit" would be
   // shorter, but it also accepts an emoji, and Cognito may not.
-  .regex(/[\^$*.[\]{}()?"!@#%&/\\,><':;|_~`+=-]/)
+  .regex(
+    /[\^$*.[\]{}()?"!@#%&/\\,><':;|_~`+=-]/,
+    validationText('password.symbol'),
+  )
   // No space at the start or at the end. `\S` is any character except a space, so the first and
   // the last character must be one. Spaces in the middle are fine.
-  .regex(/^\S(.*\S)?$/s);
+  // The outer `(...)?` lets an empty password pass this rule. The other rules refuse it anyway, and
+  // "remove the spaces" would make no sense to someone who typed nothing.
+  .regex(/^(\S(.*\S)?)?$/s, validationText('password.outerSpaces'));
 
 /** A first or last name, cleaned: ` Ann ` comes out as `Ann`. */
 const nameSchema = z
   .string()
   // Before `.min(1)`. The other way round, three spaces would count as three characters and pass.
   .trim()
-  .min(1)
+  .min(1, validationText('required'))
   .max(50)
   // No control characters, such as line breaks. The names will appear in emails and on the page,
   // where a line break could fake a second line. All letters are fine: `José`, `Анна-Мария`.
-  .regex(/^\P{Cc}*$/u);
+  .regex(/^\P{Cc}*$/u, validationText('name.controlCharacters'));
 
 /** The six-digit code from the email. */
 const confirmationCodeSchema = z
@@ -49,7 +56,7 @@ const confirmationCodeSchema = z
   // People often copy a space along with the code.
   .trim()
   // A text, not a number: as a number, the code `012345` would become `12345`.
-  .regex(/^\d{6}$/);
+  .regex(/^\d{6}$/, validationText('confirmationCode.format'));
 
 // The bodies of the three requests. `strictObject` refuses fields that are not listed. Without it,
 // someone could add `"role": "admin"` to their registration, and one careless line of ours later

@@ -54,7 +54,9 @@ A body, query or path value broke the endpoint's rules: a field is missing, has 
 - **`in`**: which part of the request, `body`, `query` or `params`.
 - **`pointer`**: a JSON Pointer (RFC 6901) to the field, as a URI fragment. `#/tags/0` is the first item of `tags`, and `#` alone is the whole part (for example a missing body). A `/` inside a field name is written `~1`, and a `~` is written `~0`.
 - **`code`**: the kind of problem, from the validation library (zod): `invalid_type`, `too_small`, `too_big`, `invalid_format`, `unrecognized_keys` and others. New kinds may appear, so handle unknown ones with a generic message.
-- **`detail`**: a message for people, in the request's language.
+- **`detail`**: a message for people, in the request's language. For the rules that a user breaks by typing, it is a sentence you can show as it is, for example `Add an uppercase letter (A-Z)` for a password. A value that is too long gets a more technical one (`Too big: ...`), so set `maxlength` on the input.
+
+One field can have several entries, one per broken rule: a password can lack both a digit and a symbol. For the FE: show every `detail` under the field that `pointer` names. The `code` is not enough to tell them apart, because both are `invalid_format`.
 
 Unknown fields are always refused (`unrecognized_keys`), so a request cannot set fields the endpoint does not expect, such as `role`. Fix the listed fields and send the request again.
 
