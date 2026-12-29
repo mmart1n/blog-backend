@@ -25,6 +25,8 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     ORIGIN_NOT_ALLOWED: 'Origin not allowed',
     RATE_LIMITED: 'Too many requests',
     RATE_LIMIT_UNAVAILABLE: 'Rate limiting temporarily unavailable',
+    AUTH_CODE_INVALID: 'Wrong or expired code',
+    AUTH_UNAVAILABLE: 'Account service temporarily unavailable',
   },
   bg: {
     ROUTE_NOT_FOUND: 'Адресът не е намерен',
@@ -39,5 +41,7 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     ORIGIN_NOT_ALLOWED: 'Неразрешен произход на заявката',
     RATE_LIMITED: 'Твърде много заявки',
     RATE_LIMIT_UNAVAILABLE: 'Ограничението на заявките временно не работи',
+    AUTH_CODE_INVALID: 'Грешен или изтекъл код',
+    AUTH_UNAVAILABLE: 'Услугата за акаунти временно не работи',
   },
 };

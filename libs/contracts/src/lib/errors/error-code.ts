@@ -48,6 +48,11 @@ export const errorCodeSchema = z.enum([
   // without it (fail closed: login, password reset, new translations). Nothing was processed, so
   // retrying later is safe.
   'RATE_LIMIT_UNAVAILABLE',
+  // 400: The confirmation code was refused, whatever the reason: wrong, too old, unknown email,
+  // or already confirmed. Different codes for these would show who is registered.
+  'AUTH_CODE_INVALID',
+  // 503: Cognito is down or too slow, so we can't do it right now.
+  'AUTH_UNAVAILABLE',
 ]);
 
 /**

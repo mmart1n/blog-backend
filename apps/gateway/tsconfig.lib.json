@@ -23,6 +23,9 @@
       "path": "../../libs/http/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/resilience/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/contracts/tsconfig.lib.json"
     },
     {
