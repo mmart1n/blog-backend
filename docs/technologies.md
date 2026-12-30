@@ -172,6 +172,10 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 **Redis**
 - **What:** in-memory data store.
 - **Why:** fast shared state that every gateway replica sees: sessions (M5), rate-limit counters (M4), cache, pub/sub for WebSocket fan-out (M13) and locks for scheduled jobs (M11). In AWS this is ElastiCache.
+- **Where:** the counts of the rate limits (`apps/gateway/src/rate-limit/`) and the session store (`apps/gateway/src/session/`, ADR 0027). The store is ready, and the login routes will use it.
+- **Pitfall: a deleted key comes back.** `SET` and `HSET` create a key that doesn't exist. A request that is still running during a logout could store the session again. So the store extends a session with `EXPIRE`, which only changes a key that exists.
+- **Pitfall: `DEL` with a wrong key gives no error.** It answers `0` and goes on. Passing the session hash instead of the full key (`session:<hash>`) would log nobody out, and nothing would show it. A test checks the exact keys.
+- **Pitfall: whoever reads Redis reads everything in it.** Sessions contain Cognito tokens, so they are encrypted before they are stored (AES-256-GCM from Node's own `node:crypto`, no extra package).
 - **Commands and how they map to node-redis:** [learning/redis.md](learning/redis.md).
 
 **node-redis (`@redis/client`)**

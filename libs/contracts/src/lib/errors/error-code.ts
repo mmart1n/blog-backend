@@ -51,7 +51,10 @@ export const errorCodeSchema = z.enum([
   // 400: The confirmation code was refused, whatever the reason: wrong, too old, unknown email,
   // or already confirmed. Different codes for these would show who is registered.
   'AUTH_CODE_INVALID',
-  // 503: Cognito is down or too slow, so we can't do it right now.
+  // 503: something that we need for accounts and logins is down, so we can't do it right now. Either
+  // Cognito, which knows the accounts, or Redis, which has the sessions. One code for both, because
+  // the FE does the same in both cases: ask the user to try again later. It must not treat the user
+  // as logged out, because the session may still be there when Redis is back.
   'AUTH_UNAVAILABLE',
 ]);
 

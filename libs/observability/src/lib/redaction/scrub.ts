@@ -40,6 +40,11 @@ export const SECRET_FIELDS = [
   // the request headers (which the logger's `redact` paths cover).
   'cookie',
   'authorization',
+  // The value of the session cookie. Whoever has it is logged in as that user, without a password.
+  'sessionId',
+  // The value that a write request must repeat in its `X-CSRF-Token` header. Useless without the
+  // session id, but it belongs to a login, so it has no place in a log either.
+  'csrfToken',
 ];
 
 // Lower-cased once, so each check is a quick lookup instead of comparing against every name.

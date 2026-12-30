@@ -26,6 +26,26 @@ For the FE:
 - **Send the UI's language as `Accept-Language` on every API request** (one HTTP interceptor). The browser's own header follows the browser or OS settings, not the language picked on the site, so without this a Bulgarian browser showing the English UI gets Bulgarian errors.
 - **Show your own text per `code`,** translated with the rest of the UI. The `title` is a fallback for codes the FE does not know yet and for other API clients.
 
+## 500 or 503
+
+Both mean that the request was fine and the problem is on the server. The difference is whether trying again helps:
+
+| Status | What it means | Does trying again help? |
+|---|---|---|
+| `500` | A bug on our side | Usually not |
+| `503` | Something the server needs is not working right now | Yes, a little later |
+
+A `503` says in its `code` what is missing:
+
+| Code | When |
+|---|---|
+| [`AUTH_UNAVAILABLE`](#auth_unavailable) | The service that keeps the accounts (Cognito) or the store that keeps the sessions (Redis) is down |
+| [`RATE_LIMIT_UNAVAILABLE`](#rate_limit_unavailable) | Redis is down, so the limit of a sensitive endpoint can't be checked |
+
+If Redis is down, the sensitive endpoints, such as login and register, always answer `RATE_LIMIT_UNAVAILABLE`. They check the limit first, so the request stops there and never gets to the sessions. For the FE it makes no difference: the text for the user is the same.
+
+The probe `/health/ready` also answers `503` while the server is shutting down, so that it gets no new requests. Only Docker or Kubernetes see that one. It is not part of the API and has no `code`.
+
 ## ROUTE_NOT_FOUND
 
 **Status:** 404
@@ -149,7 +169,13 @@ For the FE: show "Wrong or expired code", with links to send a new code and to l
 
 **Status:** 503
 
-The service that keeps the accounts (Cognito) is down or did not answer in time. The rest of the API keeps working.
+Something that accounts and logins need is down or did not answer in time. The rest of the API keeps working. It is one of these two:
+- the service that keeps the accounts (Cognito)
+- the store that keeps the sessions (Redis)
+
+It does not mean that the user is logged out. If the store is down, the server can't check the session, but it may still be there afterwards (ADR 0027). So the FE keeps showing the user as logged in.
+
+An example: Ann edits a comment while the session store is down. The server can't check who she is, so it refuses with this error, and nothing is saved. The FE keeps her logged in and keeps her text in the field. A minute later she presses "Save" again, and it works. If the store has lost its data in the meantime, she gets a `401` instead, and only then does the FE ask her to log in again.
 
 Unlike with `RATE_LIMIT_UNAVAILABLE`, the request may have been processed: perhaps only the answer got lost. Sending it again does no harm. But if the first request did go through, the second answer can be surprising:
 - **register**: 202, as usual. No second account is created, and no second email is sent. If no code has arrived, ask for a new one.

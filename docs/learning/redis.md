@@ -747,9 +747,9 @@ container plays its part. Choose Valkey there: same protocol, lower price.
 
 | Milestone | Use                                                     | Status            |
 | --------- | ------------------------------------------------------- | ----------------- |
-| M4        | Connection from the gateway                             | in progress (#97) |
+| M4        | Connection from the gateway                             | done              |
 | M4, M5    | [Rate limiting](#rate-limiting)                         | done              |
-| M5        | [Sessions](#sessions)                                   | planned           |
+| M5        | [Sessions](#sessions)                                   | store done, routes next |
 | M4 onward | [Response cache](#response-cache)                       | planned           |
 | M11       | [Lock for scheduled jobs](#lock-for-scheduled-jobs)     | planned           |
 | M13       | [WebSocket fan-out](#websocket-fan-out)                 | planned           |
@@ -814,23 +814,44 @@ After login (M5), the gateway receives the user's Cognito tokens: proof of who t
 API calls. It never gives the tokens to the browser, because a malicious script on the page (XSS)
 could steal them. Instead it stores them in Redis under a long random **session id** and gives the
 browser only that id, in an `HttpOnly` cookie that JavaScript can't read. On each request the
-gateway reads the cookie and looks the id up in Redis to find the tokens.
+gateway reads the cookie and looks the session up in Redis to find the tokens.
 
-**How long a session lives** (from CLAUDE.md, "Auth"):
+The code is in `apps/gateway/src/session/session-store.ts`, the decisions are in
+[ADR 0027](../decisions/0027-session-store.md). There are two kinds of keys:
 
-- The session key in Redis has a **24-hour TTL that slides**: every request from the user, or the
-  FE's heartbeat call, resets it to 24 hours.
-- The tokens inside the session include a Cognito **refresh token valid for 365 days**. When the
-  short-lived access token runs out, the gateway uses the refresh token, server-side, to get a new
-  one. The user notices nothing.
-- So someone who uses the site at least once a day stays logged in for up to 365 days (the
-  absolute cap). Someone who doesn't come back for more than 24 hours finds the session gone and
-  logs in again.
+| Key                                       | Type   | What is in it                                          |
+| ----------------------------------------- | ------ | ------------------------------------------------------ |
+| `session:<SHA-256 hash of the session id>` | String | One login: the user, the CSRF value and the tokens, as encrypted JSON |
+| `user-sessions:<user id>`                 | Set    | The hashes of all logins of one user (phone, laptop)   |
 
-One user can be logged in on several devices (phone and laptop), which means several sessions. Redis
-also keeps a **set** per user listing those session ids: `user:42:sessions = { sidA, sidB }`. For
-"log out everywhere", a password change or account deletion, the gateway reads the set and deletes
-every session in it, so every device is logged out at once.
+Redis never sees the session id itself, only its hash. And the session is encrypted with a key that
+only the gateway has. So someone who can read Redis finds nothing they could log in with.
+
+**How long a session lives:**
+
+- The session key has a **TTL that slides**: 24 hours, or 30 days if the user ticked "remember me".
+  Every request from the user, or the FE's heartbeat call, starts it again.
+- It never goes past **365 days after the login**, however often the session is used. Cognito's
+  refresh token is valid that long too. When the short-lived access token runs out, the gateway uses
+  the refresh token, server-side, to get a new one. The user notices nothing.
+- Redis enforces both limits. On each request the gateway sets the smaller one of the two: 360 days
+  after the login, that is no longer 30 days, but only 5.
+
+**Extending a session without bringing it back.** Ann logs out in one tab while a request from
+another tab is still running:
+
+| Step | Request in tab 1                | Logout in tab 2        |
+| ---- | ------------------------------- | ---------------------- |
+| 1    | Reads the session               |                        |
+| 2    |                                 | Deletes the session    |
+| 3    | Starts its 24 hours again       |                        |
+
+With `SET` in step 3, the session would be back, and Ann would still be logged in. `EXPIRE` only
+changes a key that exists: here it answers `0` and does nothing.
+
+**Log out everywhere.** The gateway reads the user's set and deletes every session in it, so every
+device is logged out at once. It also happens after a password reset or when an account is deleted.
+[Sets](#sets-the-sessions-of-one-user) shows the commands, and a mistake that is easy to make there.
 
 ### Response cache
 
@@ -991,7 +1012,7 @@ something when memory is full:
   out old ones.
 - `volatile-lru` looks like the answer. The idea: it only ever deletes keys that have a TTL, so you
   give cache keys a TTL and give sessions none, and then only cache keys can be deleted. But our
-  sessions **need** a TTL: a session must end after 24 hours without activity
+  sessions **need** a TTL: a session must end after some time without activity
   ([Sessions](#sessions)). Once they have one, they're in the deletable group too, so
   `volatile-lru` doesn't protect them.
 
@@ -1111,17 +1132,19 @@ and return a number.
 
 | Command                                     | What it does                                                                   | node-redis call                                    | Used here for                                                              |
 | ------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------- | -------------------------------------------------------------------------- |
-| `SET` (with `EX`, `PX`, `NX`)               | Store a value; optionally with an expiry, optionally only if the key is absent | `set(key, value, { EX: 60, NX: true })`            | [Sessions](#sessions), [cache](#response-cache), [lock](#lock-for-scheduled-jobs) |
+| `SET` (with `EX`, `PX`, `NX`, `XX`)         | Store a value; optionally with an expiry, optionally only if the key is absent (`NX`) or exists (`XX`) | `set(key, value, { expiration: { type: 'EX', value: 60 }, condition: 'NX' })` | [Sessions](#sessions), [cache](#response-cache), [lock](#lock-for-scheduled-jobs) |
 | `GET`                                       | Read a value, `null` if missing                                                | `get(key)`                                         | Sessions, cache                                                            |
+| `GETDEL`                                    | Read a value and delete the key, in one step                                   | `getDel(key)`                                      | Logout                                                                     |
+| `EXISTS`                                    | `1` if the key exists, `0` if not                                              | `exists(key)`                                      | Finding expired sessions in a user's set                                   |
 | `INCR`                                      | Add 1 to a counter and return the new value, atomically                        | `incr(key)`                                        | [Rate limiting](#rate-limiting)                                            |
-| `EXPIRE`                                    | Set or reset a key's TTL in seconds                                            | `expire(key, 60)`                                  | Sliding session expiry, rate limit window                                  |
+| `EXPIRE`                                    | Set or reset a key's TTL in seconds; never creates a key                       | `expire(key, 60)`                                  | Sliding session expiry, rate limit window                                  |
 | `TTL`                                       | Seconds left; `-1` no expiry, `-2` no key                                      | `ttl(key)`                                         | Debugging, tests                                                           |
-| `DEL`                                       | Delete one or more keys                                                        | `del(key)` or `del([k1, k2])`                      | Logout, "log out everywhere"                                               |
-| `HSET` / `HGET` / `HGETALL`                 | Fields inside one key (like a small object)                                    | `hSet(key, obj)`, `hGet(key, field)`, `hGetAll(key)` | Possible shape for a session                                             |
-| `SADD` / `SMEMBERS` / `SREM`                | A set of unique strings: add, list, remove                                     | `sAdd`, `sMembers`, `sRem`                         | The per-user set of session ids                                            |
+| `DEL`                                       | Delete one or more keys                                                        | `del(key)` or `del([k1, k2])`                      | "Log out everywhere"                                                       |
+| `HSET` / `HGET` / `HGETALL`                 | Fields inside one key (like a small object)                                    | `hSet(key, obj)`, `hGet(key, field)`, `hGetAll(key)` | Not used for sessions, see [Hashes](#hashes-fields-inside-one-key)       |
+| `SADD` / `SMEMBERS` / `SREM`                | A set of unique strings: add, list, remove                                     | `sAdd`, `sMembers`, `sRem`                         | The hashes of one user's sessions                                          |
 | `ZADD` / `ZRANGE`                           | A set sorted by a score                                                        | `zAdd(key, [{ score, value }])`, `zRange(...)`     | Not used here; leaderboards, sliding-window rate limits                    |
 | `PUBLISH` / `SUBSCRIBE`                     | Send to / listen on a channel, fire and forget                                 | `publish(ch, msg)`, `subscribe(ch, listener)`      | [WebSocket fan-out](#websocket-fan-out)                                    |
-| `MULTI` / `EXEC`                            | Run several commands as one block                                              | `multi().incr(k).expire(k, 60).exec()`             | `INCR` plus `EXPIRE` for the rate limit                                    |
+| `MULTI` / `EXEC`                            | Run several commands as one block                                              | `multi().incr(k).expire(k, 60).exec()`             | Storing a new session, "log out everywhere"                                |
 | `WATCH`                                     | Cancel the next `EXEC` if a key changed meanwhile                              | `watch(key)`, then `multi()...exec()`              | Not planned; good to know ([WATCH](#watch))                                |
 | `EVAL`                                      | Run a Lua script atomically                                                    | `eval(script, { keys, arguments })`                | Releasing and extending the lock                                           |
 | `DELEX` (Redis 8.4+)                        | Delete only if the value matches                                               | `delEx(key, { condition: 'IFEQ', matchValue })`    | A Lua-free way to release the lock                                         |
@@ -1152,31 +1175,49 @@ await client.close(); // on shutdown: lets commands already sent finish, then cl
 ### Strings, counters and expiry
 
 ```ts
-// SET with EX: a session that disappears after 24 hours (86 400 seconds) unless refreshed.
-await client.set(`session:${sid}`, JSON.stringify(session), { EX: 86_400 }); // 'OK'
+// SET with EX: a session that disappears after 24 hours (86 400 seconds) unless extended.
+// `hash` is the SHA-256 hash of the session id, `encrypted` the encrypted JSON.
+await client.set(`session:${hash}`, encrypted, {
+  expiration: { type: 'EX', value: 86_400 },
+}); // 'OK'
 
-// GET: read it back. Strings in, strings out: parse it yourself.
-const raw = await client.get(`session:${sid}`); // string, or null if it expired or never existed
-const data = raw ? JSON.parse(raw) : null;
+// GET: read it back. Strings in, strings out: decrypt and parse it yourself.
+const stored = await client.get(`session:${hash}`); // null if it expired or never existed
 
-// EXPIRE: the "sliding" part. On every request, reset the clock to 24 hours.
-await client.expire(`session:${sid}`, 86_400); // 1 if the key exists, 0 if not
+// EXPIRE: the "sliding" part. On every request, start the 24 hours again.
+await client.expire(`session:${hash}`, 86_400); // 1 if the key exists, 0 if not
+// Careful: with 0 seconds, EXPIRE deletes the key, and still answers 1.
 
 // TTL: how long is left.
-await client.ttl(`session:${sid}`); // e.g. 86_312; -1 = no expiry set; -2 = key doesn't exist
+await client.ttl(`session:${hash}`); // e.g. 86_312; -1 = no expiry set; -2 = key doesn't exist
+
+// SET with XX and KEEPTTL: change a session only if it still exists, and keep its expiry.
+await client.set(`session:${hash}`, changed, {
+  condition: 'XX',
+  expiration: 'KEEPTTL',
+}); // 'OK', or null if the session is gone
+
+// GETDEL: logout. Returns the value and deletes the key in one step.
+await client.getDel(`session:${hash}`); // the value, or null if it was already gone
 
 // SET with NX (+ PX in milliseconds): take the lock only if nobody holds it.
 const token = crypto.randomUUID(); // proves later that the lock is ours
-const gotIt = await client.set('lock:purge-accounts', token, { NX: true, PX: 30_000 });
+const gotIt = await client.set('lock:purge-accounts', token, {
+  condition: 'NX',
+  expiration: { type: 'PX', value: 30_000 },
+});
 // 'OK' = we hold it; null = someone else does, skip this run
 
 // INCR: count a request. Creates the key at 0 first if missing, so the first call returns 1.
 const count = await client.incr(`rate:${ip}`); // 1, 2, 3, ... (a number)
 
-// DEL: logout. Accepts one key or an array; returns how many were really deleted.
-await client.del(`session:${sid}`); // 1
-await client.del([`session:${sidA}`, `session:${sidB}`]); // 2
+// DEL: accepts one key or an array; returns how many were really deleted.
+await client.del(`session:${hash}`); // 1
+await client.del([`session:${hashA}`, `session:${hashB}`]); // 2
 ```
+
+You will often see the shorter `{ EX: 60, NX: true }` in examples. It still works, but node-redis
+marks it as deprecated.
 
 ### Hashes: fields inside one key
 
@@ -1195,21 +1236,48 @@ Why a hash instead of `SET` with JSON: you can read or change one field without 
 rewriting the whole value. The catch: a TTL applies to the whole key, not to single fields (Redis
 7.4+ added per-field expiry, `HEXPIRE`, rarely needed).
 
+Why our sessions are JSON and not a hash: we always read the whole session, and we encrypt it as one
+text. There is also a trap: `HSET` **creates** a key that doesn't exist. Say the gateway stores a new
+access token in a session that was deleted a moment ago. That would leave half a session in Redis,
+with one field and no expiry, forever.
+
 ### Sets: the sessions of one user
 
 ```ts
-// SADD: remember that user 42 has this session. Adding an id that is already there does nothing.
-await client.sAdd('user:42:sessions', sid); // 1 if new, 0 if it was already there
+// SADD: remember that user 42 has this session. Adding a hash that is already there does nothing.
+await client.sAdd('user-sessions:42', hash); // 1 if new, 0 if it was already there
 
-// SMEMBERS: every session id of the user, in no particular order.
-const sids = await client.sMembers('user:42:sessions'); // ['sidA', 'sidB']
+// SMEMBERS: the hashes of all the user's sessions, in no particular order. [] if there is no set.
+const hashes = await client.sMembers('user-sessions:42'); // ['hashA', 'hashB']
 
-// "Log out everywhere": delete every session, then the set itself.
-await client.del([...sids.map((s) => `session:${s}`), 'user:42:sessions']);
+// SREM: a normal logout removes just this one hash from the set.
+await client.sRem('user-sessions:42', hash); // 1 if it was there
 
-// SREM: a normal logout removes just this one id from the set.
-await client.sRem('user:42:sessions', sid); // 1 if it was there
+// "Log out everywhere": delete the sessions, and take exactly these hashes out of the set.
+// DEL needs the keys, SREM needs the hashes. Both refuse an empty list, so check for that first.
+await client
+  .multi()
+  .del(hashes.map((h) => `session:${h}`))
+  .sRem('user-sessions:42', hashes)
+  .exec();
 ```
+
+**Why not simply delete the whole set?** Because a login can happen between reading and deleting:
+
+| Step | "Log out everywhere"                  | Login on a new phone                  |
+| ---- | ------------------------------------- | ------------------------------------- |
+| 1    | Reads the set: `[A, B]`               |                                       |
+| 2    |                                       | Stores session `C`, adds `C` to the set |
+| 3    | Deletes `A`, `B` and **the whole set** |                                       |
+
+Session `C` now works, but it is in no set. The next "log out everywhere" can't find it. With `SREM`,
+only `A` and `B` leave the set, and `C` stays. An empty set needs no deleting: Redis removes it
+together with its last member.
+
+**Expired sessions stay in the set.** Redis deletes the key of an expired session, but it doesn't know
+that a set somewhere contains its hash. So at each login, we ask with `EXISTS` which sessions are
+still there, and remove the other hashes. The set also has a TTL of 365 days, for users who never
+come back.
 
 ### Sorted sets
 
@@ -1456,6 +1524,15 @@ app, with the counts in Redis so that all instances share them.
 Server-side sessions can be revoked at once (log out everywhere, password change), which a
 self-contained JWT can't be until it expires. Redis is fast enough to check on every request, and a
 TTL gives the sliding expiry for free. Losing them only logs users out.
+
+**How do you log a user out on all devices?**
+Keep a set per user with the ids (better: the hashes) of their sessions. Read the set, delete those
+sessions, and take exactly those entries out of the set. Don't delete the whole set: a login at the
+same moment would work without being in it.
+
+**A session is deleted while another request still uses it. How do you keep it from coming back?**
+Never write it back blindly. `EXPIRE` extends only a key that exists, and `SET` with `XX` changes
+only a key that exists. A plain `SET` or `HSET` would create the session again.
 
 **If the Redis holding the sessions crashes, is everyone logged out?**
 It depends on the protection around it:

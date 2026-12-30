@@ -125,14 +125,20 @@ suits it because it is fast and deletes expired keys by itself ([TTL](glossary.m
 
 There are two clocks:
 
-- **Idle timeout:** ends a session that is not used. Ours is 24 hours, and every request from Ann
-  sets it back to 24. This is also called a **sliding** expiry.
+- **Idle timeout:** ends a session that is not used. Ours is 24 hours, or 30 days if Ann ticked
+  "remember me" at the login. Every request from her starts it again. This is also called a
+  **sliding** expiry.
 - **Absolute timeout:** ends a session at a fixed time after the login, however active it is. Ours
   is 365 days.
 
 Why both? The idle timeout covers a forgotten login on a shared computer. But an attacker with a
 stolen session id can keep it alive forever by sending a request each day. The absolute timeout ends
 that too.
+
+Why doesn't everyone get the 30 days? Say Ann logs in on a library computer and forgets to log out.
+With 24 hours, she is logged out if nobody uses the page until the next evening. With 30 days,
+someone could open the page weeks later and still be Ann. So only people who ask for it, on their own
+device, get the longer time.
 
 ### Storing the session id safely
 
@@ -163,6 +169,79 @@ So the question is how many guesses he needs, and how long each one takes.
 
 Slowness protects values that are easy to guess. A session id isn't, so a slow hash would add nothing
 except a delay, and we would pay it on **every request**, not only at login.
+
+### Encrypting what is in the session
+
+The hash protects the session **id**. But the session itself contains Ann's Cognito tokens, and
+someone who can read Redis, or a backup of it, could take them. So we encrypt the session.
+
+**Hash or encryption?** The question is whether we need the value again:
+
+| | Hash | Encryption |
+|---|---|---|
+| Can it be turned back? | No, by nobody | Yes, by whoever has the key |
+| We use it for | The session id: we only compare it | The session: we need the tokens again |
+
+We use **AES-256-GCM**. Its name has three parts:
+
+- **AES** is the encryption. Alone, it works on exactly 16 bytes.
+- **256** is the length of the key in bits (32 bytes).
+- **GCM** is the rule for using AES on a longer text. It also adds a **seal**, called the auth tag. If
+  someone changes one byte, the seal no longer fits, and decrypting fails.
+
+Encrypting and noticing changes in one step is called **authenticated encryption**. Older modes such
+as CBC only encrypt: a changed text would be decrypted to something wrong, and nobody would notice.
+
+What we store is one text with three parts:
+
+```
+IV (12 bytes) | auth tag (16 bytes) | encrypted session
+```
+
+The encryption key is not one of them. Three values are easy to mix up here:
+
+| | Encryption key | IV | Auth tag |
+|---|---|---|---|
+| Size | 32 bytes | 12 bytes | 16 bytes |
+| What it does | Locks and unlocks the session | Makes the same text look different each time | Shows whether the stored value was changed |
+| Secret? | **Yes** | No | No |
+| How many | One for all sessions | A new random one per encryption | A new one per encryption, calculated by GCM |
+| Where it is | Only in the gateway's config | In Redis | In Redis |
+
+Someone who steals everything in Redis has the IV and the auth tag, but can't read a session without
+the key.
+
+- **The IV** (initialization vector) is a random value, new each time. It makes the same text look
+  different every time, and it is not secret. Using the same IV twice with one key breaks GCM.
+- **The auth tag** is the seal from above: a short check value that GCM calculates from the key, the IV
+  and the encrypted text. When the gateway decrypts, GCM calculates it again and compares it with the
+  stored one. If they differ, `decipher.final()` throws, and we treat it as "no session". That happens
+  when someone changed the value in Redis, and also when the gateway has another key than the one the
+  session was encrypted with. Bob can't make a fitting tag for a changed session, because he would
+  need the key for that.
+- **The key** is in the gateway's config, never in Redis. If it changes, the old sessions can't be read
+  anymore, and everyone logs in again.
+
+**One more attack.** Bob can write to Redis. He can't read the admin's session, but he can **copy** it
+over his own. With the encryption alone, the seal would still fit, and the gateway would take him for
+the admin. Against this, GCM accepts an extra text that becomes part of the seal without being stored
+(AAD, additional authenticated data). We pass the hash of the session id. So a session only works
+under the Redis key it was made for, and Bob's copy is refused.
+
+**But Bob can see the admin's hash too.** It is in the name of the Redis key, `session:<hash>`, and in
+the admin's set of sessions. That doesn't help him, because the hash is not a secret:
+
+- **He can't decrypt with it.** Only the encryption key does that, and it is not in Redis. The hash is
+  just the label that the session was sealed with.
+- **He can't log in with it.** If he puts the hash in his cookie, the gateway hashes it once more and
+  looks for a key that doesn't exist. He would need the session id itself, which only the admin's
+  browser has.
+- **He can't choose which hash is used for the check.** The gateway calculates it from his own cookie,
+  so for his copy it is always his hash, never the admin's.
+
+What Bob can still do is damage: delete sessions, so that people are logged out, or put an old copy of
+a deleted session back under its own key. Encryption doesn't prevent that. So Redis also needs a
+password and must not be reachable from outside.
 
 ## 4. Tokens and JWT
 
@@ -685,8 +764,8 @@ Redis. Only the way to get the tokens is new; sessions, cookies, heartbeat and l
 |---|---|
 | Browser, `__Host-sid` | The session id. `HttpOnly` |
 | Browser, `__Host-csrf` | The CSRF value. Readable by JavaScript |
-| Redis, one key per session | User id, email, names, roles, CSRF value, access and refresh token, login time, idle limit |
-| Redis, one set per user | The ids of that user's sessions (phone, laptop) |
+| Redis, one key per session | Encrypted: user id, email, names, role, CSRF value, access and refresh token, login time, "remember me". The key contains the hash of the session id |
+| Redis, one set per user | The hashes of that user's session ids (phone, laptop) |
 | Cognito | The user, the password, the groups |
 
 ### Register
@@ -759,7 +838,7 @@ Until step 2 the session still exists in Redis, but this browser can't use it an
 
 ### Log out everywhere, and passwords
 
-The set of session ids per user makes this possible: read the set, delete each session. Every device
+The set of session hashes per user makes this possible: read the set, delete each session. Every device
 is logged out on its next request.
 
 - **Change password:** needs the current password. Ends the sessions, because someone who changes
@@ -893,6 +972,12 @@ The cure is a new session id at every login.
 **Why both an idle and an absolute timeout?**
 The idle one ends forgotten sessions. The absolute one ends sessions that someone keeps alive, for
 example an attacker with a stolen id.
+
+**How do you protect tokens that you store on the server?**
+I encrypt them with an authenticated encryption such as AES-256-GCM, with a new random IV for each
+value. The key is not in the same place as the data, so a stolen backup of Redis alone is useless. The
+session id is only hashed, because I never need it back. This doesn't help if someone takes over the
+gateway itself, because the key is there.
 
 **How do you avoid telling an attacker which emails are registered?**
 The same answer for "unknown email" and "wrong password", and neutral answers for register and forgot
