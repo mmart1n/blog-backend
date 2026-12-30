@@ -34,7 +34,7 @@ function createUserSessionKey(sub: string) {
   return 'user-sessions:' + sub;
 }
 
-/** Creates, finds and extends sessions in Redis. Create it once, at startup. */
+/** Creates, finds, extends and ends sessions in Redis. Create it once, at startup. */
 export function createSessionStore({
   redis,
   encryption,
@@ -59,26 +59,18 @@ export function createSessionStore({
     }
   }
 
-  /** The session with this id, or `undefined` if there is none. */
-  async function find(sessionId: string): Promise<Session | undefined> {
-    const sessionHash = hashSessionId(sessionId);
-    const sessionKey = createSessionKey(sessionHash);
-
-    // Outside the `try` below, on purpose. If Redis is down, we don't know whether the user is logged
-    // in, so this must fail with a 503. As `undefined`, it would mean "not logged in", and a short
-    // outage would log out everyone who is on the site.
-    const encryptedValue = await callRedis(() => redis.get(sessionKey));
-    if (encryptedValue === null) {
-      return;
-    }
-
+  /** Turns the stored text back into a session, or returns `undefined` if that is not possible. */
+  function readSession(
+    encrypted: string,
+    sessionHash: string,
+  ): Session | undefined {
     // Each of these three lines can fail:
     // - `decrypt`: the value was changed, or we have a new encryption key.
     // - `JSON.parse`: the text is not JSON.
     // - `parse`: a field is missing, because an older version of the gateway stored the session.
     // It is the same for the user each time: we can't use this session, so they must log in again.
     try {
-      const storeObject = encryption.decrypt(encryptedValue, sessionHash);
+      const storeObject = encryption.decrypt(encrypted, sessionHash);
       const session = JSON.parse(storeObject);
       return sessionSchema.parse(session);
     } catch {
@@ -87,6 +79,23 @@ export function createSessionStore({
       logger.warn('Stored session could not be read, treating it as missing');
       return;
     }
+  }
+
+  /** The session with this id, or `undefined` if there is none. */
+  async function find(sessionId: string): Promise<Session | undefined> {
+    const sessionHash = hashSessionId(sessionId);
+    const sessionKey = createSessionKey(sessionHash);
+
+    // If Redis is down, we don't know whether the user is logged in, so this must fail with a 503. As
+    // `undefined`, it would mean "not logged in", and a short outage would log out everyone who is on
+    // the site. That is why there is no `try` around this call: the 503 from `callRedis` must go
+    // through to the caller.
+    const encryptedValue = await callRedis(() => redis.get(sessionKey));
+    if (encryptedValue === null) {
+      return;
+    }
+
+    return readSession(encryptedValue, sessionHash);
   }
 
   /** Starts the idle time again. `false` if the session no longer exists. */
@@ -213,7 +222,69 @@ export function createSessionStore({
     return { sessionId, csrfToken };
   }
 
-  return { create, find, touch };
+  /** Ends one login. Does nothing if the session no longer exists. */
+  // Two things must go: the session, and its hash in the user's set. For the set we need the user id,
+  // but at a logout we only have the session id. The user id is inside the session.
+  async function deleteSession(sessionId: string): Promise<void> {
+    const sessionHash = hashSessionId(sessionId);
+    const sessionKey = createSessionKey(sessionHash);
+
+    // `GETDEL` returns the value and deletes the key in one step. From here on, the user is logged
+    // out, whatever happens below.
+    const encrypted = await callRedis(() => redis.getDel(sessionKey));
+
+    // Already gone: expired, or logged out in another tab. The user wanted to be logged out and is,
+    // so this is not an error.
+    if (encrypted === null) {
+      return;
+    }
+
+    const session = readSession(encrypted, sessionHash);
+
+    // We can't read it, so we don't know whose set the hash is in, and it stays there for now. That
+    // does no harm, because it points to nothing. It goes away at the user's next login, when `create`
+    // cleans the set. If the user never logs in again, Redis deletes the whole set 365 days after
+    // their last login.
+    if (session === undefined) {
+      return;
+    }
+
+    // Take the hash out of the user's set. The user's other devices stay in it.
+    await callRedis(() =>
+      redis.sRem(createUserSessionKey(session.userId), sessionHash),
+    );
+  }
+
+  /** Ends all logins of a user, on every device. */
+  async function deleteAllForUser(userId: string): Promise<void> {
+    const userSessionKey = createUserSessionKey(userId);
+
+    // The hashes of all the user's logins. If there are none, we stop: `DEL` and `SREM` both refuse an
+    // empty list.
+    const hashes = await callRedis(() => redis.sMembers(userSessionKey));
+    if (hashes.length === 0) {
+      return;
+    }
+
+    // Both in one block, so that a crash in between can't leave half of the work.
+    await callRedis(() =>
+      redis
+        .multi()
+        // `DEL` needs the keys (`session:4f2a...`), not the hashes (`4f2a...`). With the hashes, it
+        // would find nothing and delete nothing, without any error, and every device would stay logged
+        // in.
+        .del(hashes.map((hash) => createSessionKey(hash)))
+        // Takes out only the hashes that we have read above, instead of deleting the whole set. Say Ann
+        // logs in on a new device just after we have read the set. Her new hash is in the set now, but
+        // not in our list. If we deleted the whole set, that session would still work, but the next
+        // "log out everywhere" could not find it. Redis deletes the set by itself when it is empty.
+        .sRem(userSessionKey, hashes)
+        .exec(),
+    );
+  }
+
+  // `delete` is a reserved word in JavaScript, so no function can have that name, but a property can.
+  return { create, find, touch, delete: deleteSession, deleteAllForUser };
 }
 
 /** What `createSessionStore` returns. */

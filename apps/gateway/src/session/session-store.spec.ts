@@ -37,11 +37,14 @@ function setup() {
     set: vi.fn().mockReturnThis(),
     sAdd: vi.fn().mockReturnThis(),
     expire: vi.fn().mockReturnThis(),
+    del: vi.fn().mockReturnThis(),
+    sRem: vi.fn().mockReturnThis(),
     exec: vi.fn().mockResolvedValue(['OK', 1, 1]),
   };
   // Without other instructions, this Redis is empty and works.
   const redis = {
     get: vi.fn().mockResolvedValue(null),
+    getDel: vi.fn().mockResolvedValue(null),
     expire: vi.fn().mockResolvedValue(1),
     sMembers: vi.fn().mockResolvedValue([]),
     exists: vi.fn().mockResolvedValue(1),
@@ -190,6 +193,85 @@ describe('touch', () => {
   });
 });
 
+describe('delete', () => {
+  it('deletes the session and takes its hash out of the user set', async () => {
+    const { store, redis } = setup();
+    const hash = hashSessionId('some-id');
+    redis.getDel.mockResolvedValue(
+      encryption.encrypt(JSON.stringify(session), hash),
+    );
+
+    await store.delete('some-id');
+
+    expect(redis.getDel).toHaveBeenCalledWith(`session:${hash}`);
+    // The user id was only inside the session, so this also shows that the session was read.
+    expect(redis.sRem).toHaveBeenCalledExactlyOnceWith(
+      'user-sessions:ann-id',
+      hash,
+    );
+  });
+
+  it('does nothing for an unknown id', async () => {
+    const { store, redis, log } = setup();
+
+    // Someone who logs out in two tabs sends the second logout for a session that is gone. They are
+    // logged out, as they wanted, so it must not be an error.
+    await expect(store.delete('unknown')).resolves.toBeUndefined();
+
+    expect(redis.sRem).not.toHaveBeenCalled();
+    expect(log.lines).toHaveLength(0);
+  });
+
+  it('also deletes a session that can not be read', async () => {
+    const { store, redis, log } = setup();
+    redis.getDel.mockResolvedValue('damaged');
+
+    // `GETDEL` has deleted it already. Only the hash stays in the set, because we don't know the user.
+    await expect(store.delete('some-id')).resolves.toBeUndefined();
+
+    expect(redis.sRem).not.toHaveBeenCalled();
+    expect(log.onlyLine()).toMatchObject({
+      level: 40,
+      msg: 'Stored session could not be read, treating it as missing',
+    });
+  });
+});
+
+describe('deleteAllForUser', () => {
+  it('deletes the sessions by key and takes their hashes out of the set', async () => {
+    const { store, redis, block } = setup();
+    redis.sMembers.mockResolvedValue(['phone', 'laptop']);
+
+    await store.deleteAllForUser('ann-id');
+
+    // `del` needs keys, `sRem` needs hashes. With hashes, `del` would delete nothing and give no
+    // error: every device would stay logged in, also the one of a thief.
+    //
+    // "Exactly once" also shows that the set itself is not deleted. A login at the same moment would
+    // be lost from it.
+    expect(block.del).toHaveBeenCalledExactlyOnceWith([
+      'session:phone',
+      'session:laptop',
+    ]);
+    expect(block.sRem).toHaveBeenCalledExactlyOnceWith('user-sessions:ann-id', [
+      'phone',
+      'laptop',
+    ]);
+    // Without `exec`, the commands are only collected and never sent.
+    expect(block.exec).toHaveBeenCalledOnce();
+  });
+
+  it('sends nothing if the user has no sessions', async () => {
+    const { store, redis } = setup();
+
+    // Redis refuses `DEL` and `SREM` with an empty list. A password reset by someone who is not
+    // logged in anywhere would fail.
+    await expect(store.deleteAllForUser('ann-id')).resolves.toBeUndefined();
+
+    expect(redis.multi).not.toHaveBeenCalled();
+  });
+});
+
 describe('when Redis is down', () => {
   it.each([
     {
@@ -205,11 +287,22 @@ describe('when Redis is down', () => {
       run: (store: ReturnType<typeof setup>['store']) =>
         store.touch('some-id', session),
     },
+    {
+      name: 'delete',
+      run: (store: ReturnType<typeof setup>['store']) =>
+        store.delete('some-id'),
+    },
+    {
+      name: 'deleteAllForUser',
+      run: (store: ReturnType<typeof setup>['store']) =>
+        store.deleteAllForUser('ann-id'),
+    },
   ])('$name fails with our 503', async ({ run }) => {
     const { store, redis } = setup();
     const outage = new Error('The client is offline');
     redis.sMembers.mockRejectedValue(outage);
     redis.get.mockRejectedValue(outage);
+    redis.getDel.mockRejectedValue(outage);
     redis.expire.mockRejectedValue(outage);
 
     // Above all, `find` must not return `undefined` here. That would mean "not logged in", and a short
