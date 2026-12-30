@@ -24,6 +24,11 @@ const cognitoEnvSchema = z.object({
   COGNITO_CLIENT_SECRET: z.string().min(1),
 });
 
+// One text for every mistake: a missing key, a wrong format or a wrong length. It says how to make a
+// good key, and never contains the wrong one, because startup errors end up in the logs.
+const SESSION_ENCRYPTION_KEY_ERROR =
+  'must be 32 random bytes in base64, create them with: openssl rand -base64 32';
+
 export const gatewayEnvSchema = baseEnvSchema
   .extend(httpServerEnvSchema.shape)
   // Sessions, rate limits and the response cache live in Redis.
@@ -56,6 +61,19 @@ export const gatewayEnvSchema = baseEnvSchema
     // value (`RATE_LIMIT_DEFAULT_PER_MINUTE=`): `z.coerce` uses `Number()`, and `Number('')` is 0.
     // With `.min(1)` both stop the start with a `ConfigError` instead.
     RATE_LIMIT_DEFAULT_PER_MINUTE: z.coerce.number().int().min(1).default(300),
+    // The key that encrypts the sessions in Redis (ADR 0027). Text in `.env`, but a `Buffer` in the
+    // config, because the encryption works with bytes.
+    // Required and without a default: a default would be in this public repo, and then everyone would
+    // know the key.
+    SESSION_ENCRYPTION_KEY: z
+      // First the format. `Buffer.from` below never fails: it silently skips every character that is
+      // not base64, so a typo would give another key instead of an error.
+      .base64({ error: SESSION_ENCRYPTION_KEY_ERROR })
+      .transform((value) => Buffer.from(value, 'base64'))
+      // Then the length, which can only be counted once we have the bytes. AES-256 needs exactly 32.
+      .refine((key) => key.byteLength === 32, {
+        error: SESSION_ENCRYPTION_KEY_ERROR,
+      }),
   });
 
 export function loadConfig() {
