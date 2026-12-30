@@ -108,8 +108,18 @@ function handleRegisterError(error: unknown, logger: Logger): void {
   }
 
   // The account exists now, only the email with the code failed. The user can ask for a new code,
-  // so this is not an error for them.
-  if (error instanceof CodeDeliveryFailureException) {
+  // so this is not an error for them. Two errors mean this:
+  // - `CodeDeliveryFailureException`: the email could not be sent.
+  // - `LimitExceededException`: Cognito may only send a limited number of emails, and that limit is
+  //   reached. The AWS docs for `SignUp` say that the account is created anyway.
+  //
+  // What would go wrong if we threw the second one? While the limit lasts, a new email would get a
+  // 500, but a taken email still the normal 202 (the check above). So anyone could find out who is
+  // registered.
+  if (
+    error instanceof CodeDeliveryFailureException ||
+    error instanceof LimitExceededException
+  ) {
     logger.warn(
       { err: error },
       'User registered, but the code email could not be sent',

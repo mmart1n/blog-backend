@@ -21,6 +21,7 @@ A visitor registers with an email address and a password, gets a 6-digit code by
 - **A taken email gets the same 202 as a new one.** Nothing changes in the existing account, and no email is sent.
 - **Every refused code is the same `400 AUTH_CODE_INVALID`:** a wrong or old code, an unknown email, an account that is already confirmed, or too many wrong codes.
 - **A resend is always 202,** also if nobody is waiting for a code.
+- **If the code email can't be sent, the answer is still 202,** also when Cognito has reached its limit of emails (`LimitExceededException`). The account exists by then, so the visitor can ask for a new code later. An error would show that the email is new, because a taken one gets the 202. For now, we see the problem only as a `warn` in the log. Reporting it to Sentry, once and not for every sign-up, comes with the outage reports later in M5.
 - **If Cognito is down, the answer is `503 AUTH_UNAVAILABLE`.**
 - **An error we don't expect is a 500,** so it reaches Sentry. This includes a wrong client secret in our own config: Cognito then sends the same error name as for a confirmed account, and only the message tells them apart.
 
@@ -46,6 +47,7 @@ A visitor registers with an email address and a password, gets a 6-digit code by
 - how long the calls take, for the 5 seconds
 - which error `resend-code` gets for a confirmed account: Floci sends `NotAuthorizedException`, AWS may send `InvalidParameterException`. Both are handled
 - the client secret: Floci ignores a wrong secret hash when registering and confirming, so only a unit test with a fixed value checks how we make it
+- a reached email limit: whether it gives `LimitExceededException` and the account is created, as the AWS docs for `SignUp` say
 
 ## Alternatives considered
 - **Put the registration in a queue and answer at once:** it would survive a short Cognito outage, and hide the time difference. But the password would have to wait in the queue, and the user would not learn that something failed. An outage is rare, and "try again later" is an honest answer.

@@ -183,15 +183,28 @@ describe('createCognito', () => {
       );
     });
 
-    it('succeeds with a warning when the code email could not be sent', async () => {
-      nextError = { name: 'CodeDeliveryFailureException' };
+    it.each([
+      // The email could not be sent.
+      'CodeDeliveryFailureException',
+      // Cognito has reached its limit of emails.
+      'LimitExceededException',
+    ])(
+      'succeeds with a warning when the code email could not be sent (%s)',
+      async (name) => {
+        nextError = { name };
 
-      // The account exists, and the user can ask for a new code.
-      await expect(cognito.register(REGISTER_INPUT)).resolves.toBeUndefined();
-      expect(log.onlyLine()['msg']).toBe(
-        'User registered, but the code email could not be sent',
-      );
-    });
+        // The account exists, and the user can ask for a new code. An error would also show that the
+        // email is new, because a taken one never gets this far: it always succeeds.
+        await expect(cognito.register(REGISTER_INPUT)).resolves.toBeUndefined();
+
+        expect(log.onlyLine()).toMatchObject({
+          // 40 is `warn` in pino. Not an `info`, because this user is waiting for a code that did not
+          // arrive.
+          level: 40,
+          msg: 'User registered, but the code email could not be sent',
+        });
+      },
+    );
 
     it('does not hide a password that only Cognito refuses', async () => {
       nextError = { name: 'InvalidPasswordException' };
