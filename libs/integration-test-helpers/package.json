@@ -22,7 +22,7 @@
     ]
   },
   "dependencies": {
-    "@testcontainers/redis": "^12.2.3",
+    "@testcontainers/redis": "^12.2.4",
     "testcontainers": "^12.2.3",
     "tslib": "^2.3.0"
   }
