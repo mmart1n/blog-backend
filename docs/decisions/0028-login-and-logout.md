@@ -50,6 +50,7 @@ A user logs in with an email and a password. Cognito checks them and sends token
 | 3. Clear both cookies | can't fail on our side |
 
 - **The session comes first,** because deleting it is what logs the user out. With the token first, a failure in between would leave a session that works until its access token expires, and then breaks.
+- **Step 1 also takes the session's hash out of the user's list (ADR 0027).** If only that fails, there is a warning in the log, and the logout goes on. The session is already deleted then, and step 2 needs the token that was in it. The hash that stays behind points to nothing, and the next login removes it.
 - **A logout without a session is a 204 too:** no cookie, an expired session, or already logged out in another tab. The user wanted to be logged out, and is.
 - **Logout doesn't ask for the CSRF value.** The frontend deletes that cookie before it sends the logout (see below). The `Origin` check protects this route instead: another website can't log Ann out.
 - **Login has the limits from ADR 0018. Logout has none of its own,** only the default limit of the whole API. A session id can't be guessed.
@@ -73,8 +74,9 @@ In the last two cases, the next request must finish the logout. **The session ch
 **Weaknesses we accept:**
 - **A user who never confirmed their email doesn't learn that this is the reason.** The title only names it as one of several.
 - **Closing the browser is not a safe logout,** even without "remember me". Many browsers bring such cookies back when they reopen the last tabs. The session still ends after 24 hours without use.
-- **Logging in again leaves the older session of the same browser in Redis,** until its idle time is over. Nobody has its id anymore, and "log out everywhere" deletes it too.
-- **If `RevokeToken` fails, the refresh token stays valid at Cognito.** Our only copy was in the deleted session, and using it also needs our client secret.
+- **Logging in again leaves the older session in Redis.** The browser no longer has its id, but someone who copied the cookies earlier does. By using it regularly, they can keep it alive for up to 365 days after that login. "Log out everywhere" ends it, and so does a password change or reset (later in M5).
+- **If `RevokeToken` fails, the refresh token stays valid at Cognito,** for up to 365 days after the login. Our only copy was in the deleted session, and using it also needs our client secret.
+- **The same happens if Redis deletes the session, but its answer gets lost.** The token was in that answer, so we can't cancel it. The user gets a `503`, although the session is gone.
 
 **To check on real AWS (M16):**
 - whether a login with an unknown email takes a different time than one with a wrong password. That would show who is registered, although the answers are the same
@@ -88,4 +90,4 @@ In the last two cases, the next request must finish the logout. **The session ch
 - **Check the signature of the ID token in the gateway too:** one more library, and keys to download from Cognito, to protect against a change that can't happen on this way.
 - **Clear the cookies even if Redis is down:** it looks like a logout. But the session would still work for anyone who has its id, and the browser could no longer end it.
 - **An error if `RevokeToken` fails:** the user would read that the logout failed, although the session is already gone.
-- **End the browser's older session at login:** tidier. But a login would then act on a cookie that it otherwise ignores, for a session that ends by itself.
+- **End the browser's older session at login:** it only works if the browser still sends the old cookie. Usually someone logs in again because the cookie is gone, for example after closing the browser without "remember me". Then we can't know which session was the old one. "Log out everywhere" also covers that case.

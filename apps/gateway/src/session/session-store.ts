@@ -256,11 +256,24 @@ export function createSessionStore({
       return;
     }
 
-    // Take the hash out of the user's set. The user's other devices stay in it. This is only tidying
-    // up: the user is already logged out here.
-    await callRedis(() =>
-      redis.sRem(createUserSessionKey(session.userId), sessionHash),
-    );
+    try {
+      // Take the hash out of the user's set. The user's other devices stay in it. This is only tidying
+      // up: the user is already logged out here.
+      await callRedis(() =>
+        redis.sRem(createUserSessionKey(session.userId), sessionHash),
+      );
+    } catch (error: unknown) {
+      // Redis failed just after it deleted the session. We go on, because the refresh token must still
+      // be cancelled at Cognito, and `session` below is our last copy of it. If we threw our 503 here,
+      // the user would try again, but the second logout would find no session and so no token.
+      //
+      // The hash stays in the set. That does no harm, because it points to nothing, and the user's
+      // next login removes it.
+      logger.warn(
+        { err: error },
+        'Session hash could not be removed at logout',
+      );
+    }
 
     // The logout needs the refresh token in it, to cancel it at Cognito.
     return session;
