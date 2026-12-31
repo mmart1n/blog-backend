@@ -106,3 +106,24 @@ export const loginSchema = z.strictObject({
 });
 
 export type LoginInput = z.output<typeof loginSchema>;
+
+/** The answer of a login: the user, as the browser may see them. */
+// Not a check: we build this answer ourselves (`toUserInfo` in `auth.service.ts`). It is a schema and
+// not only a type, because `openapi.json` will be generated from our schemas, and the Angular app
+// reads there what it gets.
+export const userInfoSchema = z.object({
+  // Inside `user` and not at the top level, so we can add something next to it later without mixing
+  // it with the user's fields.
+  user: z.object({
+    // Cognito's id for the user. In the session it is called `userId`.
+    id: z.string().min(1),
+    email: z.string().min(1),
+    givenName: z.string().min(1),
+    familyName: z.string().min(1),
+    // Only for what the page shows, such as an "Edit" button. The server checks the role of the
+    // session again on every request, because anyone can change what their browser shows.
+    role: z.enum(['admin', 'user']),
+  }),
+});
+
+export type UserInfoOutput = z.output<typeof userInfoSchema>;

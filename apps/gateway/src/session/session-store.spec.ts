@@ -194,14 +194,16 @@ describe('touch', () => {
 });
 
 describe('delete', () => {
-  it('deletes the session and takes its hash out of the user set', async () => {
+  it('deletes the session, returns it and takes its hash out of the user set', async () => {
     const { store, redis } = setup();
     const hash = hashSessionId('some-id');
     redis.getDel.mockResolvedValue(
       encryption.encrypt(JSON.stringify(session), hash),
     );
 
-    await store.delete('some-id');
+    // The logout needs the refresh token in it. This is the last chance to get it, because the
+    // session no longer exists in Redis.
+    await expect(store.delete('some-id')).resolves.toEqual(session);
 
     expect(redis.getDel).toHaveBeenCalledWith(`session:${hash}`);
     // The user id was only inside the session, so this also shows that the session was read.

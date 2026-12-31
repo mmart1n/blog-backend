@@ -42,8 +42,15 @@ const FAIL_OPEN_MESSAGE = 'Rate limit not checked, Redis unavailable';
 function buildGateway(redis: RedisClient, options: Partial<AppOptions> = {}) {
   return createApp({
     logger: silentLogger,
-    // `createApp` needs it, but no test here calls an auth route, so these do nothing. `login` would
-    // have to return a user, so it fails instead of making one up.
+    // `createApp` needs these two, but no test here calls an auth route, so they do nothing. `login`
+    // and `create` would have to return something, so they fail instead of making it up.
+    sessionStore: {
+      create: () => Promise.reject(new Error('Not used in these tests')),
+      find: () => Promise.resolve(undefined),
+      touch: () => Promise.resolve(false),
+      delete: () => Promise.resolve(undefined),
+      deleteAllForUser: () => Promise.resolve(),
+    },
     cognito: {
       register: () => Promise.resolve(),
       confirm: () => Promise.resolve(),

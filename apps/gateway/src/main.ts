@@ -8,6 +8,8 @@ import { loadConfig } from './config.ts';
 import { createRedisStore } from './rate-limit/rate-limiter.ts';
 import { tracing } from './instrumentation.ts';
 import { createCognito, createCognitoClient } from './auth/cognito.ts';
+import { createSessionStore } from './session/session-store.ts';
+import { createSessionEncryption } from './session/session-encryption.ts';
 
 // How long the start waits for Redis before it listens without it. Long enough for a Redis that
 // starts at the same time (a few hundred ms locally), short enough that a Redis that is really
@@ -56,6 +58,16 @@ const redis = createRedisClient({
   logger,
 });
 
+// The sessions of logged-in users. It uses the Redis client from above, so it has nothing of its own
+// to close when the gateway stops.
+const sessionStore = createSessionStore({
+  redis,
+  // The key is the same for every gateway instance, or one could not read the sessions of another. A
+  // new key makes all stored sessions unreadable, and everyone has to log in again.
+  encryption: createSessionEncryption(config.SESSION_ENCRYPTION_KEY),
+  logger,
+});
+
 // Two parts, both created once and shared by every request: the connection to Cognito, and our own
 // calls on top of it (time limit, circuit breaker, our errors). They are separate variables because
 // both must be closed when the gateway stops, see `shutdownResources` below.
@@ -85,8 +97,8 @@ setServerTimeouts(server);
 // server always goes first (`createShutdown` adds it): it stops taking new requests and waits
 // until the running ones have sent their responses. Only requests send Redis commands, so once
 // the server is closed, no new command can arrive.
-// - Redis second. A request that is still finishing may still need it (rate limit, and from M5
-//   the session). `close()`, not `destroy()`: it waits for the replies to commands already sent.
+// - Redis second. A request that is still finishing may still need it (rate limit, login and
+//   logout). `close()`, not `destroy()`: it waits for the replies to commands already sent.
 // - Cognito third. First our calls (this stops the circuit breaker's timer), then the connection
 //   under them. `destroy()` waits for nothing, which is safe here: the server is closed, so no
 //   request is still talking to Cognito. The method is marked as `async`, although nothing is
@@ -185,6 +197,7 @@ const app = createApp({
   rateLimitStore: (name) => createRedisStore(redis, name),
   rateLimitDefaultPerMinute: config.RATE_LIMIT_DEFAULT_PER_MINUTE,
   cognito,
+  sessionStore,
   // Every 5xx goes to Sentry, with the request's correlation id. Without a DSN, nothing is passed
   // and errors are only logged. An arrow function, not `errorReporter.report` on its own: today
   // `report` uses no `this`, so both would work, but if it ever did (say, a class method), the
