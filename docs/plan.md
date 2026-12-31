@@ -60,9 +60,8 @@ Runtime switches the admin can flip without a redeploy, to show the kill-switch 
 ## Open items
 - Lambda on `nodejs24.x` in Floci (M8, noted in ADR 0003).
 - How to keep the local Cognito users and the Postgres profiles in step when only one of the two volumes is wiped (M6, ADR 0025).
-- Whether real Cognito also answers "not confirmed" to a wrong password, as Floci does (M16, ADR 0025). The gateway's login must be safe either way.
+- Login on real Cognito (M16, [ADR 0028](decisions/0028-login-and-logout.md)): whether it also answers "not confirmed" to a wrong password, as Floci does, whether a login with an unknown email takes a different time than one with a wrong password, and what the setting `PreventUserExistenceErrors` changes. Our answer is the same `401` in all these cases, so only the time could show who is registered.
 - Registration on real Cognito: whether 5 s is the right time limit, which error a resend gets for a confirmed account, whether our secret hash is accepted, and whether a reached email limit gives `LimitExceededException` with the account created, as the AWS docs say (M16, [ADR 0026](decisions/0026-registration.md)).
-- Whether `__Host-` cookies work on `http://localhost` (M5).
 - Prisma 7 or 8, in an ADR (M6). Version 8 came out on 22 December 2026 as a redesign: new packages, no `schema.prisma`, and a different way to write raw SQL. Version 7 gets fixes until 22 June 2028. `npm install prisma` without a version installs 8.
 - Whether Cognito already removes unconfirmed users, before building the purge job (M11).
 - Source of the EN and BG word lists for moderation (M9).

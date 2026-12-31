@@ -61,6 +61,13 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **Pitfall: a restarted Redis forgets the script.** It then answers `NOSCRIPT`. The store loads the script again and retries by itself, and an integration test restarts Redis to prove it. Without that, every request after a Redis restart would fail until the gateway was restarted too.
 - **Pitfall: the `sendCommand` adapter.** The store doesn't know our Redis client; it gets a function that sends raw commands. The one-liner in its README doesn't compile with node-redis 6 types, so ours casts the reply (`as Promise<RedisReply>`), with a comment saying why.
 
+**cookie** (M5)
+- **What:** a small package that turns the `Cookie` header, one long text (`__Host-sid=abc; __Host-csrf=xyz`), into an object. We use only its `parseCookie`.
+- **Gap it fills:** Express can set cookies (`res.cookie`), but it can't read them. The usual middleware for that, `cookie-parser`, only works inside Express. The WebSocket handshake (M13) has to read the same cookies without Express, so a plain function fits better.
+- **Where:** `apps/gateway/src/session/session-cookies.ts`, the only file that knows our two cookies.
+- **Pitfall: a cookie proves nothing.** Anyone can write anything into it. The value counts only once the session store has found a session for it.
+- **Pitfall: two versions side by side.** Express brings `cookie` 0.7 and we use version 2, so npm puts ours into `apps/gateway/node_modules`. The Dockerfile must copy both folders. With only the main one, Node finds the old version, and the gateway crashes at the start, but only in the container.
+
 ## Monorepo and tooling
 
 **Nx**
@@ -172,7 +179,7 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 **Redis**
 - **What:** in-memory data store.
 - **Why:** fast shared state that every gateway replica sees: sessions (M5), rate-limit counters (M4), cache, pub/sub for WebSocket fan-out (M13) and locks for scheduled jobs (M11). In AWS this is ElastiCache.
-- **Where:** the counts of the rate limits (`apps/gateway/src/rate-limit/`) and the session store (`apps/gateway/src/session/`, ADR 0027). The store is ready, and the login routes will use it.
+- **Where:** the counts of the rate limits (`apps/gateway/src/rate-limit/`) and the session store (`apps/gateway/src/session/`, ADR 0027). Login stores a session, logout deletes it.
 - **Pitfall: a deleted key comes back.** `SET` and `HSET` create a key that doesn't exist. A request that is still running during a logout could store the session again. So the store extends a session with `EXPIRE`, which only changes a key that exists.
 - **Pitfall: `DEL` with a wrong key gives no error.** It answers `0` and goes on. Passing the session hash instead of the full key (`session:<hash>`) would log nobody out, and nothing would show it. A test checks the exact keys.
 - **Pitfall: whoever reads Redis reads everything in it.** Sessions contain Cognito tokens, so they are encrypted before they are stored (AES-256-GCM from Node's own `node:crypto`, no extra package).
@@ -201,7 +208,8 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **What:** AWS's service for user accounts. It keeps the users and their passwords, emails the sign-up and reset codes, checks logins and gives out signed tokens (JWTs). The users live in a *user pool*. An *app client* is the entry in that pool that allows one application, here our gateway, to use it. A walkthrough is in [learning/auth.md](learning/auth.md).
 - **Gap it fills:** storing passwords safely, confirming emails and resetting passwords are easy to get wrong, and a mistake exposes every user. Cognito does this part, so our database never holds a password. What it does not do is the browser session: our cookies, CSRF protection and "log out everywhere" are the gateway's work, with Redis.
 - **Where:** locally, Floci plays Cognito (ADR 0025). Only the gateway talks to it. `local-cognito.integration.spec.ts` checks the behaviour we rely on.
-- **Pitfall: `SECRET_HASH`.** Our app client has a secret, so register, login and refresh calls need a hash made from the username, the client id and the secret. For a refresh, the username is the user's id, not the email. A wrong hash gives the same error name as a wrong password (`NotAuthorizedException`), so a wrong secret in the config looks as if every user mistyped their password.
+- **Pitfall: `SECRET_HASH`.** Our app client has a secret, so register, login and refresh calls need a hash made from the username, the client id and the secret. For a refresh, the username is the user's id, not the email. A wrong hash gives the same error name as a wrong password (`NotAuthorizedException`), so without a check, a wrong secret in the config would look as if every user mistyped their password. Only the error's message tells the two apart. `cognito.ts` looks at it and answers 500, so we find out. Logout (`RevokeToken`) is different: it wants the secret itself, not a hash.
+- **Pitfall: the ID token is only encoded.** Anyone can read a JWT, and anyone can write one. The signature shows whether it is real. The gateway skips that check only because it gets the token straight from Cognito, in the answer to its own login call (ADR 0028).
 - **Pitfall: some answers reveal who has an account.** `PreventUserExistenceErrors` makes the login error the same for a wrong password and an unknown email. In Floci, "forgot password" and the login of an unconfirmed user still give it away, so the gateway must hide the difference itself.
 - **Pitfall: a password change does not end other logins.** In Floci, a refresh token from before the change keeps working. So the gateway has to end the user's other sessions.
 

@@ -8,7 +8,7 @@ The repository is public and the demo will be reachable from the internet, with 
 ## Decision
 
 ### Sessions and CSRF (M5)
-- Cookies are `__Host-sid` (HttpOnly) and `__Host-csrf` (readable), both `Secure`, `Path=/`, no `Domain`, `SameSite=Lax`. Whether `__Host-` works on `http://localhost` is checked in M5.
+- Cookies are `__Host-sid` (HttpOnly) and `__Host-csrf` (readable), both `Secure`, `Path=/`, no `Domain`, `SameSite=Lax`. Chrome also accepts them on plain `http://localhost`, but other browsers may not. Locally we therefore always use `https://localhost`.
 - Login issues a new session id and CSRF value. A session id from before login is never reused.
 - Every state-changing request, including login, register and password reset, must carry an `Origin` (or `Sec-Fetch-Site`) that matches the allowlist. This covers login CSRF, where the cookie check cannot apply because there is no session yet. Authenticated writes also need the matching `X-CSRF-Token`.
 - The session store keeps a set of session ids per user, used for "log out everywhere", password change and account deletion (ADR 0005).
