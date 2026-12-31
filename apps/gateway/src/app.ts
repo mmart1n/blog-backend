@@ -19,6 +19,8 @@ import { createRateLimiter } from './rate-limit/rate-limiter.ts';
 import { authRoutes } from './auth/auth.routes.ts';
 import type { Cognito } from './auth/cognito.ts';
 import type { SessionStore } from './session/session-store.ts';
+import { loadSession } from './session/load-session.ts';
+import { userOrIpKey } from './rate-limit/user-or-ip-key.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -61,7 +63,10 @@ export interface AppOptions {
    * step, and every new limiter would need a new option.
    */
   rateLimitStore: (name: string) => Store;
-  /** Requests per minute per IP address under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`). */
+  /**
+   * Requests per minute under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`), per logged-in user or, for
+   * everyone else, per IP address.
+   */
   rateLimitDefaultPerMinute: number;
   /**
    * The calls to Cognito that the `/api/v1/auth` routes need. `main.ts` passes the real one; tests
@@ -175,9 +180,21 @@ export function createApp(options: AppOptions): Express {
   // memory parsing its body.
   app.use(requireAllowedOrigin(options.allowedOrigins));
 
-  // The default rate limit (ADR 0006): every request under `/api` counts, per IP address, against
-  // `RATE_LIMIT_DEFAULT_PER_MINUTE`. Over it: 429 with `Retry-After`. Redis down: fail open, the
-  // request goes through with a `warn` line, because reading posts must keep working.
+  // Finds out who sends the request, and only writes the result to `req.sessionCheck`. It refuses
+  // nothing.
+  // - After the Origin check: a forged write is refused without a trip to Redis.
+  // - Before the default limit: the limiter reads the user id from `req.sessionCheck`. The other way
+  //   round, there would be no error, but every logged-in user would be counted by IP address.
+  // - Only `/api`: the probes must not need Redis.
+  //
+  // The price of this order: a request with two made-up cookies costs one lookup in Redis before the
+  // limiter counts it.
+  app.use('/api', loadSession(options.sessionStore));
+
+  // The default rate limit (ADR 0006): every request under `/api` counts against
+  // `RATE_LIMIT_DEFAULT_PER_MINUTE`, per user if someone is logged in, otherwise per IP address.
+  // Over it: 429 with `Retry-After`. Redis down: fail open, the request goes through with a `warn`
+  // line, because reading posts must keep working.
   //
   // Only `/api`. `app.use` matches by prefix, so `/api` covers `/api/v1/...` too (a `/api/*`
   // pattern is not even valid in Express 5). The probes `/health/live` and `/health/ready` stay
@@ -203,6 +220,7 @@ export function createApp(options: AppOptions): Express {
       },
       store: options.rateLimitStore('default'),
       logger: options.logger,
+      countBy: userOrIpKey,
     }),
   );
 
