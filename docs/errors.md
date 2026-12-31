@@ -165,6 +165,24 @@ A code that is not six digits gets `VALIDATION_FAILED` instead.
 
 For the FE: show "Wrong or expired code", with links to send a new code and to log in. The second one is for users who have already confirmed, for example in another tab.
 
+## AUTH_CREDENTIALS_INVALID
+
+**Status:** 401
+
+The login was refused. The answer is the same for every reason, on purpose:
+- the password is wrong
+- no account has this email
+- the email is not confirmed yet
+- an admin has reset the password, so the user must choose a new one first
+
+With a different answer for each, anyone could find out who is registered (ADR 0028).
+
+A login with a missing or invalid field, for example an empty password, gets `VALIDATION_FAILED` instead.
+
+This `401` is only about the login that was just tried. It doesn't end a session and doesn't change any cookies. So the FE must not treat every `401` as "the session is over": check the `code`.
+
+For the FE: show "Wrong email or password, or email not confirmed", with links to send a new code and to reset the password. Keep the email in the form and empty the password field.
+
 ## AUTH_UNAVAILABLE
 
 **Status:** 503
@@ -181,5 +199,9 @@ Unlike with `RATE_LIMIT_UNAVAILABLE`, the request may have been processed: perha
 - **register**: 202, as usual. No second account is created, and no second email is sent. If no code has arrived, ask for a new one.
 - **confirm**: `AUTH_CODE_INVALID`, because the account is already confirmed. The user can log in.
 - **resend code**: 202, but there may now be two emails. Only the code in the newest one works.
+- **login**: 200, as usual, with a new session.
+- **logout**: 204, as usual, also if the session has already ended.
+
+Logout is the one case where the FE doesn't show this error. It has already deleted the `__Host-csrf` cookie and shows the user as logged out, whatever the answer is (ADR 0028).
 
 For the FE: show "This is unavailable right now, try again in a moment", and let the user decide when. Do not retry automatically: every try counts against the rate limit, and there are only 3 or 5.

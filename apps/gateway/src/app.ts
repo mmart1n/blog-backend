@@ -18,6 +18,7 @@ import type { ReadinessCheck } from './health/health.service.ts';
 import { createRateLimiter } from './rate-limit/rate-limiter.ts';
 import { authRoutes } from './auth/auth.routes.ts';
 import type { Cognito } from './auth/cognito.ts';
+import type { SessionStore } from './session/session-store.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -43,6 +44,12 @@ export interface AppOptions {
    * logger without our redaction). Tests pass one that writes into an array, or a silent one.
    */
   logger: Logger;
+  /**
+   * The sessions of logged-in users. `main.ts` passes the real one, which keeps them in Redis; tests
+   * pass a stand-in, so they need no Redis. Required, like `cognito`: without it, the app would
+   * start fine and fail only at the first login.
+   */
+  sessionStore: SessionStore;
   /**
    * Makes the store for one rate limiter, given the limiter's name (for example `default`): where
    * that limiter keeps its counts. `main.ts` passes one that makes a Redis store, so every gateway
@@ -217,6 +224,7 @@ export function createApp(options: AppOptions): Express {
       cognito: options.cognito,
       rateLimitStore: options.rateLimitStore,
       logger: options.logger,
+      sessionStore: options.sessionStore,
     }),
   );
 

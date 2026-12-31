@@ -112,6 +112,8 @@ async function startGateway(
       AWS_REGION: 'eu-central-1',
       COGNITO_CLIENT_ID: 'test-client',
       COGNITO_CLIENT_SECRET: 'test-secret',
+      // Required too, and also not used here, because no test logs in. Any 32 bytes will do.
+      SESSION_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
       ...env,
     },
     // No stdin. stdout is read for the log lines. stderr goes to this terminal, so a crash of the

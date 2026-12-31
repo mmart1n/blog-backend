@@ -10,6 +10,7 @@ import {
 } from '@blog/observability/testing';
 import { createApp, type AppOptions } from './app.ts';
 import type { Cognito } from './auth/cognito.ts';
+import type { SessionStore } from './session/session-store.ts';
 
 // These tests check routes, not logging, so the logger writes nothing.
 const silentLogger = createLogger({
@@ -22,19 +23,42 @@ const silentLogger = createLogger({
 // before the test reaches what it is about.
 const TEST_ORIGIN = 'https://localhost';
 
-// Stands in for Cognito: every call succeeds and does nothing. So these tests need no Cognito, and
-// no email is sent. The real calls are tested in `auth/cognito.spec.ts`.
+// Stands in for Cognito: every call succeeds and does nothing, and every login is Ann's. So these
+// tests need no Cognito, and no email is sent. The real calls are tested in `auth/cognito.spec.ts`.
 const fakeCognito: Cognito = {
   register: () => Promise.resolve(),
   confirm: () => Promise.resolve(),
   resendCode: () => Promise.resolve(),
+  login: () =>
+    Promise.resolve({
+      userId: 'user-1',
+      email: 'ann@example.com',
+      givenName: 'Ann',
+      familyName: 'Lee',
+      role: 'user',
+      accessToken: 'access-token-1',
+      refreshToken: 'refresh-token-1',
+    }),
+  revokeToken: () => Promise.resolve(),
   shutdown: () => undefined,
+};
+
+// Stands in for the sessions in Redis: every login gets the same two cookie values, and there is
+// never a session to find or delete. The real store is tested in `session/session-store.spec.ts`.
+const fakeSessionStore: SessionStore = {
+  create: () =>
+    Promise.resolve({ sessionId: 'session-id-1', csrfToken: 'csrf-1' }),
+  find: () => Promise.resolve(undefined),
+  touch: () => Promise.resolve(false),
+  delete: () => Promise.resolve(undefined),
+  deleteAllForUser: () => Promise.resolve(),
 };
 
 const buildApp = (options: Partial<AppOptions> = {}) =>
   createApp({
     logger: silentLogger,
     cognito: fakeCognito,
+    sessionStore: fakeSessionStore,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
     // Counts in memory, so these tests need no Redis. A new store for every limiter, because
@@ -103,6 +127,7 @@ describe('gateway request logging', () => {
   const app = createApp({
     logger,
     cognito: fakeCognito,
+    sessionStore: fakeSessionStore,
     allowedOrigins: [TEST_ORIGIN],
     corsOrigins: [],
     rateLimitStore: () => new MemoryStore(),
@@ -338,6 +363,33 @@ describe('gateway auth routes', () => {
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
     expect(resendCode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { origin: 'https://evil.com' },
+    // A subdomain of our own site, for example an old one that was hacked. `SameSite` doesn't help
+    // here: for the browser this is the same site, so it sends our cookies along.
+    { origin: 'https://old-shop.localhost' },
+    { origin: undefined },
+  ])('refuses a logout from the origin $origin', async ({ origin }) => {
+    const deleteSession = vi.fn(fakeSessionStore.delete);
+    const app = buildApp({
+      sessionStore: { ...fakeSessionStore, delete: deleteSession },
+    });
+
+    const logout = request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', '__Host-sid=session-id-1');
+    if (origin !== undefined) {
+      logout.set('Origin', origin);
+    }
+    const res = await logout;
+
+    // Logout doesn't ask for the CSRF value, so this check is all that protects it. Without it, any
+    // website could log our users out.
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ORIGIN_NOT_ALLOWED');
+    expect(deleteSession).not.toHaveBeenCalled();
   });
 });
 

@@ -1,6 +1,9 @@
 import { ConfigError } from '@blog/config';
 import { loadConfig } from './config.ts';
 
+// 32 bytes, all with the value 7. A real key is random, but a test only needs the right length.
+const ENCRYPTION_KEY = Buffer.alloc(32, 7);
+
 // `loadConfig` reads the real environment, and locally Nx loads `.env` into it, while CI has no
 // `.env`. So every test sets the variables it depends on, and removes the ones whose default it
 // checks (`undefined` removes a variable). Otherwise a test passes on one machine and fails on
@@ -15,6 +18,7 @@ describe('loadConfig', () => {
     vi.stubEnv('AWS_REGION', 'eu-central-1');
     vi.stubEnv('COGNITO_CLIENT_ID', 'test-client');
     vi.stubEnv('COGNITO_CLIENT_SECRET', 'test-secret');
+    vi.stubEnv('SESSION_ENCRYPTION_KEY', ENCRYPTION_KEY.toString('base64'));
   });
 
   afterEach(() => {
@@ -151,6 +155,36 @@ describe('loadConfig', () => {
       vi.stubEnv(variable, '');
 
       expect(() => loadConfig()).toThrow(variable);
+    },
+  );
+
+  it('reads SESSION_ENCRYPTION_KEY as bytes', () => {
+    // It is base64 text in `.env`, and the encryption needs the bytes. As text, it would be 44
+    // characters long, and `createSessionEncryption` would refuse it.
+    expect(loadConfig().SESSION_ENCRYPTION_KEY).toEqual(ENCRYPTION_KEY);
+  });
+
+  it.each([
+    { problem: 'missing', value: undefined },
+    { problem: 'empty', value: '' },
+    { problem: 'too short', value: Buffer.alloc(16, 7).toString('base64') },
+    { problem: 'too long', value: Buffer.alloc(33, 7).toString('base64') },
+    // The 32 good bytes with a `!` in between. `Buffer.from` skips the `!` and still returns 32
+    // bytes, so only the format check can catch this one.
+    {
+      problem: 'not base64',
+      value: '!' + ENCRYPTION_KEY.toString('base64'),
+    },
+  ])(
+    'refuses to start when SESSION_ENCRYPTION_KEY is $problem',
+    ({ value }) => {
+      vi.stubEnv('SESSION_ENCRYPTION_KEY', value);
+
+      // The whole line of the startup error, up to its end. So it names the variable, says how to make
+      // a good key, and has no room for the wrong value, which would otherwise end up in the logs.
+      expect(() => loadConfig()).toThrow(
+        /SESSION_ENCRYPTION_KEY: must be 32 random bytes in base64, create them with: openssl rand -base64 32$/,
+      );
     },
   );
 });

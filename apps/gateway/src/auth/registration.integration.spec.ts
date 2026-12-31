@@ -56,6 +56,15 @@ describe('registration', () => {
     app = createApp({
       logger: captureLogger().logger,
       cognito,
+      // `createApp` needs it, but registering creates no session, so these do nothing. `create` would
+      // have to return cookie values, so it fails instead of making them up.
+      sessionStore: {
+        create: () => Promise.reject(new Error('Not used in these tests')),
+        find: () => Promise.resolve(undefined),
+        touch: () => Promise.resolve(false),
+        delete: () => Promise.resolve(undefined),
+        deleteAllForUser: () => Promise.resolve(),
+      },
       allowedOrigins: [TEST_ORIGIN],
       corsOrigins: [],
       rateLimitStore: () => new MemoryStore(),
@@ -105,7 +114,7 @@ describe('registration', () => {
     return { email, code };
   }
 
-  /** Logs in at Cognito directly, because the gateway has no login route yet. */
+  /** Logs in at Cognito directly. Our own login route hides why a login was refused. */
   function login(email: string, password: string) {
     return client.send(
       new InitiateAuthCommand({

@@ -138,6 +138,13 @@ services:
       - ./docker/nginx/templates:/etc/nginx/templates:ro
       - ./docker/nginx/routes:/etc/nginx/routes:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro
+      # The page for trying the API in a browser, https://localhost/dev/ (routes/dev.conf).
+      #
+      # We mount the folder, not only index.html. Git, for example, doesn't change a file when you
+      # switch branches: it deletes the old one and creates a new one with the same name. With the
+      # folder mounted, the container sees the new file. With only the file mounted, it would lose
+      # the page until the next restart.
+      - ./tools/test-page:/srv/test-page:ro
     healthcheck:
       # The certificate is for localhost, so the check skips verification on the loopback call.
       test:
@@ -221,6 +228,10 @@ services:
       # the app client with them, so the gateway's secret always matches the one Cognito knows.
       COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:?set COGNITO_CLIENT_ID in .env}
       COGNITO_CLIENT_SECRET: ${COGNITO_CLIENT_SECRET:?set COGNITO_CLIENT_SECRET in .env}
+      # Encrypts the sessions in Redis (ADR 0027). The same key as in dev mode, because both modes use
+      # the same Redis: with another key, everyone who logged in in one mode would have to log in again
+      # in the other.
+      SESSION_ENCRYPTION_KEY: ${SESSION_ENCRYPTION_KEY:?set SESSION_ENCRYPTION_KEY in .env}
       # Inside the compose network Jaeger is reached by its service name, not `localhost`
       # (inside the container, `localhost` would be the gateway itself).
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318

@@ -33,6 +33,7 @@
     "@blog/observability": "*",
     "@blog/redis": "*",
     "@blog/resilience": "*",
+    "cookie": "^2.0.2",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",

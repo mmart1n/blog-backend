@@ -56,6 +56,11 @@ export const errorCodeSchema = z.enum([
   // the FE does the same in both cases: ask the user to try again later. It must not treat the user
   // as logged out, because the session may still be there when Redis is back.
   'AUTH_UNAVAILABLE',
+  // 401: the login was refused, whatever the reason: wrong password, unknown email, email not
+  // confirmed yet, or a password that must be reset first. Different codes for these would show who
+  // is registered. The FE can offer both ways out next to the error: "Forgot password" and "Send me
+  // a new code". This 401 only comes from a login. It doesn't mean that a session has ended.
+  'AUTH_CREDENTIALS_INVALID',
 ]);
 
 /**

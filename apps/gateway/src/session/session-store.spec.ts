@@ -194,14 +194,16 @@ describe('touch', () => {
 });
 
 describe('delete', () => {
-  it('deletes the session and takes its hash out of the user set', async () => {
+  it('deletes the session, returns it and takes its hash out of the user set', async () => {
     const { store, redis } = setup();
     const hash = hashSessionId('some-id');
     redis.getDel.mockResolvedValue(
       encryption.encrypt(JSON.stringify(session), hash),
     );
 
-    await store.delete('some-id');
+    // The logout needs the refresh token in it. This is the last chance to get it, because the
+    // session no longer exists in Redis.
+    await expect(store.delete('some-id')).resolves.toEqual(session);
 
     expect(redis.getDel).toHaveBeenCalledWith(`session:${hash}`);
     // The user id was only inside the session, so this also shows that the session was read.
@@ -209,6 +211,29 @@ describe('delete', () => {
       'user-sessions:ann-id',
       hash,
     );
+  });
+
+  it('still returns the session if its hash could not be taken out of the user set', async () => {
+    const { store, redis, log } = setup();
+    const hash = hashSessionId('some-id');
+    redis.getDel.mockResolvedValue(
+      encryption.encrypt(JSON.stringify(session), hash),
+    );
+    // Redis deletes the session, and then the connection breaks.
+    redis.sRem.mockRejectedValue(new Error('Socket closed'));
+
+    // The user is logged out, so this is not an error for them. And the logout needs the session: the
+    // refresh token in it must still be cancelled at Cognito. With a 503, the token would be lost,
+    // because a second logout finds no session.
+    await expect(store.delete('some-id')).resolves.toEqual(session);
+
+    // 40 is `warn`: nothing is broken for the user, but we want to know about it.
+    expect(log.onlyLine()).toMatchObject({
+      level: 40,
+      msg: 'Session hash could not be removed at logout',
+    });
+    // The log line has the error in it, but nothing from the session.
+    expect(log.output()).not.toContain(session.refreshToken);
   });
 
   it('does nothing for an unknown id', async () => {
