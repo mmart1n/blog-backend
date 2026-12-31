@@ -114,7 +114,7 @@ describe('registration', () => {
     return { email, code };
   }
 
-  /** Logs in at Cognito directly, because the gateway has no login route yet. */
+  /** Logs in at Cognito directly. Our own login route hides why a login was refused. */
   function login(email: string, password: string) {
     return client.send(
       new InitiateAuthCommand({

@@ -71,7 +71,7 @@ function buildGateway(redis: RedisClient, options: Partial<AppOptions> = {}) {
 
 /**
  * A small app with only `POST /login` behind the real login limits, with its counts in the given
- * Redis. The gateway has no login route yet, so `buildGateway` can't be used for this.
+ * Redis. Not the whole gateway: its login needs Cognito, and these tests are only about counting.
  */
 function buildLoginApp(redis: RedisClient) {
   const app = express();
