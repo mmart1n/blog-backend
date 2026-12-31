@@ -1,0 +1,793 @@
+<!doctype html>
+<!--
+  A page for trying the API in a real browser: https://localhost/dev/
+
+  Why not Postman or curl? They don't follow the browser's cookie rules: they would accept a
+  `__Host-` cookie that a browser refuses, and they send no `Origin` header on their own.
+
+  Only for local use. The local proxy (nginx) serves this file. It is in no service image, so it
+  can't reach production. The real frontend is the Angular app in its own repo.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API test page</title>
+    <!--
+      The look follows Material Design 3, written by hand. The page is small, needs no build step
+      this way, and also works without internet.
+    -->
+    <style>
+      :root {
+        /* Follows the light or dark setting of the computer. `light-dark(a, b)` takes the first
+           color in light mode and the second one in dark mode. */
+        color-scheme: light dark;
+        --primary: light-dark(#6750a4, #d0bcff);
+        --on-primary: light-dark(#ffffff, #381e72);
+        --tonal: light-dark(#e8def8, #4a4458);
+        --on-tonal: light-dark(#1d192b, #e8def8);
+        --page: light-dark(#fef7ff, #141218);
+        --card: light-dark(#ffffff, #211f26);
+        --code: light-dark(#f3edf7, #2b2930);
+        --text: light-dark(#1d1b20, #e6e0e9);
+        --text-soft: light-dark(#49454f, #cac4d0);
+        --outline: light-dark(#79747e, #938f99);
+        --success: light-dark(#c4eed0, #0f5223);
+        --on-success: light-dark(#072711, #c4eed0);
+        --warning: light-dark(#ffdf9e, #5b4300);
+        --on-warning: light-dark(#261a00, #ffdf9e);
+        --error: light-dark(#f9dedc, #8c1d18);
+        --on-error: light-dark(#410e0b, #f9dedc);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--text);
+        font:
+          400 0.875rem/1.45 Roboto,
+          system-ui,
+          sans-serif;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.5rem;
+        align-items: center;
+        justify-content: space-between;
+        padding: 1.25rem 1.5rem;
+        background: var(--primary);
+        color: var(--on-primary);
+      }
+      /* Two radio buttons that look like one button with two halves. */
+      .segments {
+        display: flex;
+        overflow: hidden;
+        border: 1px solid var(--on-primary);
+        border-radius: 1.25rem;
+      }
+      .segments label {
+        padding: 0.375rem 1rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .segments label:has(:checked) {
+        background: var(--on-primary);
+        color: var(--primary);
+      }
+      .segments label:has(:focus-visible) {
+        text-decoration: underline;
+      }
+      /* Only invisible, not `display: none`: that would also take away the arrow keys. */
+      .segments input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.375rem;
+        font-weight: 500;
+      }
+      h2 {
+        margin: 0 0 1rem;
+        font-size: 1rem;
+        font-weight: 500;
+      }
+      p {
+        margin: 0.75rem 0 0;
+        color: var(--text-soft);
+      }
+      a {
+        color: var(--primary);
+      }
+
+      /* Two columns, or one below the other when the window is narrow. `minmax(0, ...)` lets long
+         texts wrap; otherwise a long cookie would push the column wider than the window. */
+      main {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.5rem;
+        align-items: start;
+        max-width: 75rem;
+        margin: 0 auto;
+        padding: 1.5rem;
+      }
+      @media (max-width: 50rem) {
+        main {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #calls {
+          max-height: 80vh;
+        }
+      }
+      /* With two columns, the page is exactly as high as the window and each column scrolls on its
+         own. So the buttons stay in view while you read older calls. */
+      @media (min-width: 50.01rem) {
+        body {
+          display: flex;
+          flex-direction: column;
+          height: 100vh;
+        }
+        main {
+          flex: 1;
+          grid-template-rows: minmax(0, 1fr);
+          width: 100%;
+          /* Without it, `main` would grow with its content, and the whole page would scroll. */
+          min-height: 0;
+          padding-bottom: 0;
+        }
+        .column {
+          display: flex;
+          flex-direction: column;
+          height: 100%;
+        }
+        .column.inputs {
+          display: block;
+          overflow-y: auto;
+        }
+      }
+      #calls {
+        overflow-y: auto;
+      }
+      /* A scrolling box cuts off everything outside it, also the shadows of the cards. This leaves
+         room for them. */
+      .column.inputs,
+      #calls {
+        padding: 0.25rem;
+      }
+      .card {
+        position: relative;
+        margin-bottom: 1rem;
+        padding: 1.25rem;
+        border-radius: 0.75rem;
+        background: var(--card);
+        box-shadow:
+          0 1px 2px rgb(0 0 0 / 0.3),
+          0 1px 3px 1px rgb(0 0 0 / 0.15);
+      }
+
+      /* A text field whose label sits inside while the field is empty, and moves up onto the border
+         when you click into it or type. */
+      .field {
+        position: relative;
+        margin-bottom: 1.25rem;
+      }
+      .field input {
+        width: 100%;
+        height: 3.5rem;
+        padding: 0 1rem;
+        border: 1px solid var(--outline);
+        border-radius: 0.25rem;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 1rem;
+      }
+      .field input:focus {
+        border-color: var(--primary);
+        outline: 1px solid var(--primary);
+      }
+      .field label {
+        position: absolute;
+        top: -0.55rem;
+        left: 0.75rem;
+        padding: 0 0.25rem;
+        background: var(--card);
+        color: var(--text-soft);
+        font-size: 0.75rem;
+        /* A click on the label goes through to the field below it. */
+        pointer-events: none;
+        transition: 0.15s;
+      }
+      .field input:focus + label {
+        color: var(--primary);
+      }
+      /* CSS can't ask "is the field empty?", only "is the placeholder visible?". So every field has
+         a placeholder that is just a space. `:autofill` is a field that the browser filled in with a
+         saved login. */
+      .field input:placeholder-shown:not(:focus, :autofill) + label {
+        top: 1.05rem;
+        font-size: 1rem;
+      }
+      .two-fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      .checkbox {
+        display: inline-flex;
+        gap: 0.75rem;
+        align-items: center;
+        margin-bottom: 1rem;
+        cursor: pointer;
+      }
+      .checkbox input {
+        width: 1.125rem;
+        height: 1.125rem;
+        margin: 0;
+        accent-color: var(--primary);
+      }
+
+      .buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      button {
+        height: 2.5rem;
+        padding: 0 1.5rem;
+        border: 0;
+        border-radius: 1.25rem;
+        background: var(--tonal);
+        color: var(--on-tonal);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--primary);
+        color: var(--on-primary);
+      }
+      button:hover {
+        box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+      }
+      button:active {
+        opacity: 0.8;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
+
+      /* The round warning sign, and the bubble that opens when you point at it or reach it with the
+         Tab key. */
+      button.warning {
+        width: 1.5rem;
+        height: 1.5rem;
+        margin-left: 0.5rem;
+        padding: 0;
+        background: var(--warning);
+        color: var(--on-warning);
+      }
+      .bubble {
+        position: absolute;
+        right: 1.25rem;
+        bottom: calc(100% - 0.75rem);
+        left: 1.25rem;
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        background: var(--warning);
+        color: var(--on-warning);
+        font-size: 0.875rem;
+        font-weight: 400;
+        box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
+        visibility: hidden;
+      }
+      .warning:hover + .bubble,
+      .warning:focus + .bubble {
+        visibility: visible;
+      }
+
+      pre {
+        margin: 0.75rem 0 0;
+        padding: 0.75rem;
+        border-radius: 0.5rem;
+        background: var(--code);
+        font-size: 0.8125rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .calls-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 2rem;
+        margin-bottom: 0.5rem;
+      }
+      .calls-title h2 {
+        margin: 0;
+      }
+      .calls-title button {
+        height: 2rem;
+        padding: 0 1rem;
+      }
+      /* Nothing to clear, so no button. `visibility` keeps its space, so nothing jumps. */
+      .calls-title:has(+ #calls:empty) button {
+        visibility: hidden;
+      }
+      .box-label {
+        margin-top: 0.75rem;
+        color: var(--text-soft);
+      }
+      .copy-box {
+        position: relative;
+        margin-top: 0.25rem;
+      }
+      .copy-box pre {
+        margin: 0;
+        /* Room for the copy icon, so that a long text doesn't run under it. */
+        padding-right: 3rem;
+      }
+      button.copy {
+        position: absolute;
+        top: 0.3rem;
+        right: 0.3rem;
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        padding: 0;
+        background: transparent;
+        color: var(--text-soft);
+      }
+      button.copy:hover {
+        background: var(--tonal);
+        color: var(--on-tonal);
+        box-shadow: none;
+      }
+
+      /* The short message at the bottom of the window, for example "Request copied". */
+      #snackbar {
+        position: fixed;
+        bottom: 1.5rem;
+        left: 50%;
+        padding: 0.75rem 1.5rem;
+        border-radius: 1.5rem;
+        /* Transparent: only 35% color. The blur keeps the message readable when there is text behind
+           it. */
+        background: color-mix(in srgb, var(--success) 55%, transparent);
+        backdrop-filter: blur(7px);
+        color: var(--on-tonal);
+        font-weight: 500;
+        box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+        opacity: 0;
+        transform: translate(-50%, 1rem);
+        transition: 0.2s;
+        /* While it is invisible, it must not catch clicks. */
+        pointer-events: none;
+      }
+      #snackbar.visible {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+      .call-title {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        align-items: center;
+      }
+      .call-title time {
+        margin-left: auto;
+        color: var(--text-soft);
+      }
+      .status {
+        padding: 0.25rem 0.75rem;
+        border-radius: 0.5rem;
+        background: var(--tonal);
+        color: var(--on-tonal);
+        font-weight: 500;
+      }
+      .status.success {
+        background: var(--success);
+        color: var(--on-success);
+      }
+      .status.error {
+        background: var(--error);
+        color: var(--on-error);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>API test page</h1>
+      <div
+        class="segments"
+        role="radiogroup"
+        aria-label="Language of the answers"
+      >
+        <label>
+          <input type="radio" name="language" value="en" checked /> English
+        </label>
+        <label>
+          <input type="radio" name="language" value="bg" /> Български
+        </label>
+      </div>
+    </header>
+
+    <main>
+      <div class="column inputs">
+        <!--
+          A real form, and `autocomplete` on its fields: this is how a browser recognizes a login,
+          so that it can save it and fill it in the next time.
+          `novalidate`: the browser must not stop a wrong email, we want to see the API's answer.
+        -->
+        <form id="loginForm" class="card" method="post" novalidate>
+          <h2>Account</h2>
+          <div class="field">
+            <input
+              id="email"
+              type="email"
+              autocomplete="username"
+              placeholder=" "
+            />
+            <label for="email">Email</label>
+          </div>
+          <div class="field">
+            <input
+              id="password"
+              type="password"
+              autocomplete="current-password"
+              placeholder=" "
+            />
+            <label for="password">Password</label>
+          </div>
+          <label class="checkbox">
+            <input id="rememberMe" type="checkbox" /> Remember me
+          </label>
+          <!-- In a form, a button without a `type` submits it. So "Log out" would log in. -->
+          <div class="buttons">
+            <button type="submit" class="primary">Log in</button>
+            <button type="button" id="logout">Log out</button>
+            <button type="button" id="offlineLogout">Log out offline</button>
+          </div>
+          <p>
+            "Log out offline" only deletes the csrf cookie and sends nothing.
+          </p>
+        </form>
+
+        <section class="card">
+          <h2>Registration</h2>
+          <div class="two-fields">
+            <div class="field">
+              <input id="givenName" value="Ann" placeholder=" " />
+              <label for="givenName">First name</label>
+            </div>
+            <div class="field">
+              <input id="familyName" value="Smith" placeholder=" " />
+              <label for="familyName">Last name</label>
+            </div>
+          </div>
+          <div class="field">
+            <!-- `one-time-code` tells the browser not to save it: each code works only once. -->
+            <input
+              id="confirmationCode"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder=" "
+            />
+            <label for="confirmationCode">Code from the email</label>
+          </div>
+          <div class="buttons">
+            <button id="register" class="primary">Register</button>
+            <button id="confirm">Confirm</button>
+            <button id="resendCode">Resend code</button>
+          </div>
+          <p>
+            The email and password come from the card above. Read the code in
+            <a href="http://localhost:8025" target="_blank">Mailpit</a>.
+          </p>
+        </section>
+
+        <section class="card">
+          <h2>
+            Cookies that JavaScript can read
+            <button
+              type="button"
+              class="warning"
+              aria-label="Warning"
+              aria-describedby="sidWarning"
+            >
+              !
+            </button>
+            <span id="sidWarning" class="bubble" role="tooltip">
+              <code>__Host-sid</code> must never appear here, because it is
+              HttpOnly. To see it, open the browser's developer tools:
+              Application (Chrome) or Storage (Firefox, Safari), then Cookies.
+            </span>
+          </h2>
+          <div id="cookies"></div>
+        </section>
+      </div>
+
+      <div class="column">
+        <div class="calls-title">
+          <h2>Calls, newest first</h2>
+          <button type="button" id="clearCalls">Clear</button>
+        </div>
+        <div id="calls"></div>
+      </div>
+    </main>
+
+    <!-- `role="status"`: a screen reader reads the message out when it changes. -->
+    <div id="snackbar" role="status"></div>
+
+    <!-- Not shown itself. The script puts a copy of it into every copy button. -->
+    <template id="copyIcon">
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="9" y="9" width="12" height="12" rx="2" />
+        <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+      </svg>
+    </template>
+
+    <script type="module">
+      const byId = (id) => document.getElementById(id);
+      const valueOf = (id) => byId(id).value;
+
+      function createElement(tag, className, text = '') {
+        const element = document.createElement(tag);
+        element.className = className;
+        // `textContent`, not `innerHTML`: an answer can repeat what someone typed, and as HTML the
+        // browser would run a script in it (XSS).
+        element.textContent = text;
+        return element;
+      }
+
+      let snackbarTimer;
+
+      function showSnackbar(message) {
+        const snackbar = byId('snackbar');
+        snackbar.textContent = message;
+        snackbar.classList.add('visible');
+
+        // Stop the timer of the message before. Otherwise, after two quick clicks, it would hide the
+        // second message too early.
+        clearTimeout(snackbarTimer);
+        snackbarTimer = setTimeout(() => {
+          snackbar.classList.remove('visible');
+        }, 2000);
+      }
+
+      function createCopyButton(text, label) {
+        const button = createElement('button', 'copy');
+        button.append(byId('copyIcon').content.cloneNode(true));
+        button.title = 'Copy';
+        // The button has only an icon, so a screen reader needs a name for it.
+        button.setAttribute('aria-label', `Copy ${label}`);
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            showSnackbar(`${label} copied`);
+          } catch {
+            // The browser can refuse it, for example when the user has blocked the clipboard.
+            showSnackbar('The browser did not allow copying');
+          }
+        });
+        return button;
+      }
+
+      /** A label, and below it a box with the text and a copy icon. No icon without a text. */
+      function createCopyBlock({ label, text, emptyText }) {
+        const box = createElement('div', 'copy-box');
+        box.append(createElement('pre', '', text || emptyText));
+        if (text) {
+          box.append(createCopyButton(text, label));
+        }
+        return [createElement('div', 'box-label', label), box];
+      }
+
+      function showCookies() {
+        // The browser gives all readable cookies as one text: `a=1; b=2`.
+        const cookies = document.cookie ? document.cookie.split('; ') : [];
+        const blocks = cookies.flatMap((cookie) => {
+          // Only the first `=` ends the name. The value can contain more of them.
+          const [label, ...valueParts] = cookie.split('=');
+          return createCopyBlock({
+            label,
+            text: valueParts.join('='),
+            emptyText: '(empty)',
+          });
+        });
+
+        byId('cookies').replaceChildren(
+          ...(blocks.length > 0
+            ? blocks
+            : [createElement('pre', '', '(none)')]),
+        );
+      }
+
+      /** Adds a card to the list of calls. `kind` is `success`, `error` or empty, for the color. */
+      function showCall({ title, status, kind = '', details = [] }) {
+        const titleRow = createElement('div', 'call-title');
+        titleRow.append(
+          createElement('span', `status ${kind}`, status),
+          createElement('strong', '', title),
+          createElement('time', '', new Date().toLocaleTimeString()),
+        );
+
+        const card = createElement('article', 'card');
+        card.append(
+          titleRow,
+          ...details.flatMap(({ label, text }) =>
+            createCopyBlock({ label, text, emptyText: '(no body)' }),
+          ),
+        );
+        byId('calls').prepend(card);
+      }
+
+      /** Asks the browser to offer "Save password?" for the email and password in the form. */
+      // Normally the browser offers it when a form loads a new page. Our page stays open, so Chrome
+      // can't know whether the login worked, and we have to tell it.
+      async function offerToSaveLogin() {
+        // Safari and Firefox don't have this. They decide by themselves whether to offer it.
+        if (!window.PasswordCredential) {
+          return;
+        }
+
+        await navigator.credentials.store(
+          new PasswordCredential({
+            id: valueOf('email'),
+            password: valueOf('password'),
+          }),
+        );
+      }
+
+      /** Sends one POST, shows the request and the answer, and returns whether it succeeded. */
+      async function post(path, body) {
+        let succeeded = false;
+        const title = `POST ${path}`;
+        // The password is not shown and not copied, so a screenshot or a pasted request doesn't give
+        // it away.
+        const shownBody =
+          body &&
+          JSON.stringify(
+            { ...body, ...(body.password && { password: '***' }) },
+            null,
+            2,
+          );
+        const requestDetail = { label: 'Request', text: shownBody };
+
+        try {
+          // The path has no host, so the request goes to the page's own origin. The browser then
+          // sends and stores the cookies by itself, and adds the `Origin` header.
+          const response = await fetch(`/api/v1/auth/${path}`, {
+            method: 'POST',
+            headers: {
+              // Without it, the browser sends the languages from its own settings.
+              'Accept-Language': document.querySelector(
+                'input[name="language"]:checked',
+              ).value,
+              ...(body && { 'Content-Type': 'application/json' }),
+            },
+            body: body && JSON.stringify(body),
+          });
+
+          succeeded = response.ok;
+
+          // As text first: some answers have no body, and nginx answers with HTML when the gateway
+          // is not running. `response.json()` would throw for both.
+          const text = await response.text();
+          let answer = text;
+          try {
+            answer = JSON.stringify(JSON.parse(text), null, 2);
+          } catch {
+            // Not JSON, so it is shown as it came.
+          }
+
+          // Only nginx answers with 502, when it can't reach the gateway.
+          if (response.status === 502) {
+            answer = 'The gateway is not running. Start it with: npm run dev';
+          }
+
+          showCall({
+            title,
+            status: String(response.status),
+            kind: succeeded ? 'success' : 'error',
+            details: [requestDetail, { label: 'Response', text: answer }],
+          });
+        } catch (error) {
+          // `fetch` only throws when no answer came at all, for example without a network.
+          showCall({
+            title,
+            status: 'No answer',
+            kind: 'error',
+            details: [requestDetail, { label: 'Error', text: error.message }],
+          });
+        }
+
+        showCookies();
+        return succeeded;
+      }
+
+      function deleteCsrfCookie() {
+        // The browser only accepts a change to a `__Host-` cookie with `Secure` and `Path=/`, also
+        // when the change is to delete it.
+        document.cookie =
+          '__Host-csrf=; Max-Age=0; Path=/; Secure; SameSite=Lax';
+        showCookies();
+      }
+
+      byId('register').addEventListener('click', async () => {
+        const succeeded = await post('register', {
+          email: valueOf('email'),
+          password: valueOf('password'),
+          givenName: valueOf('givenName'),
+          familyName: valueOf('familyName'),
+        });
+        // The limit: a taken email gets the same 202, so the browser may also offer to save a
+        // password that is wrong for that account.
+        if (succeeded) {
+          await offerToSaveLogin();
+        }
+      });
+
+      byId('confirm').addEventListener('click', () =>
+        post('confirm', {
+          email: valueOf('email'),
+          confirmationCode: valueOf('confirmationCode'),
+        }),
+      );
+
+      byId('resendCode').addEventListener('click', () =>
+        post('resend-code', { email: valueOf('email') }),
+      );
+
+      // `submit`, not `click`: this way the Enter key works too.
+      byId('loginForm').addEventListener('submit', async (event) => {
+        // Otherwise the browser sends the form itself and leaves this page.
+        event.preventDefault();
+
+        const succeeded = await post('login', {
+          email: valueOf('email'),
+          password: valueOf('password'),
+          rememberMe: byId('rememberMe').checked,
+        });
+        if (succeeded) {
+          await offerToSaveLogin();
+        }
+      });
+
+      byId('logout').addEventListener('click', () => {
+        // The same order as in the Angular app: first delete the cookie, then send the request. If
+        // the request never arrives, the browser is still left without a complete pair of cookies.
+        deleteCsrfCookie();
+        return post('logout');
+      });
+
+      byId('offlineLogout').addEventListener('click', () => {
+        // What is left after a logout without a network: `__Host-sid` alone. From M5 PR 7 on, the
+        // next request must end the session and answer 401 AUTH_SESSION_INVALIDATED.
+        deleteCsrfCookie();
+        showCall({ title: 'Deleted __Host-csrf', status: 'Nothing sent' });
+      });
+
+      byId('clearCalls').addEventListener('click', () => {
+        // Without arguments, it replaces all cards with nothing.
+        byId('calls').replaceChildren();
+      });
+
+      showCookies();
+    </script>
+  </body>
+</html>
