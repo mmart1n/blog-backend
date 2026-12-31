@@ -2,7 +2,8 @@ name: Container scan
 
 # Trivy scans what CodeQL and Dependabot cannot see (ADR 0004):
 # - trivy-image: the OS packages and npm packages inside each service image, plus secrets
-#   that slipped into a layer.
+#   that slipped into a layer. Before the scan, the job also starts the image once: no other
+#   check does that. It is a step here, because this job has already built the image.
 # - trivy-config: risky settings in Dockerfiles (later also Kubernetes YAML, M15).
 #   Trivy does not check compose files.
 
@@ -59,6 +60,58 @@ jobs:
         env:
           SERVICE: ${{ matrix.service }}
         run: docker build -f "apps/$SERVICE/Dockerfile" -t "blog-$SERVICE:ci" .
+
+      - name: Check that the image starts
+        env:
+          SERVICE: ${{ matrix.service }}
+        # The tests run our source code, never the finished image. So they stay green when the
+        # Dockerfile forgets to copy something, and the service then crashes at its first start.
+        # Example (#147): the gateway's own `node_modules` folder was not copied, and every check
+        # passed.
+        #
+        # This only answers "does it start?". No Redis, Cognito or Jaeger runs here, and the
+        # gateway starts without them. That is why we ask `/health/live` ("is the process up?") and
+        # not `/health/ready`, which may also ask the services behind it.
+        #
+        # All values are made up, and the session key is a new random one in every run. A service
+        # ignores variables it doesn't know, so all services can share this list. When a service
+        # needs a new required variable, add it here, or this step fails and the log names it.
+        #
+        # The tracing address is set although nothing answers there, because tracing is off without
+        # it, and its startup code would not be checked.
+        run: |
+          docker run --detach --name service-under-test --publish 127.0.0.1:3000:3000 \
+            --env PORT=3000 \
+            --env PUBLIC_ORIGIN=https://localhost \
+            --env REDIS_URL=redis://localhost:6379 \
+            --env AWS_REGION=eu-central-1 \
+            --env AWS_ENDPOINT_URL=http://localhost:4566 \
+            --env COGNITO_CLIENT_ID=ci \
+            --env COGNITO_CLIENT_SECRET=made-up-for-ci \
+            --env SESSION_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            --env OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
+            "blog-$SERVICE:ci"
+
+          # Ask about once a second, up to 30 times. The gateway needs about 4 seconds, 3 of them
+          # waiting for Redis.
+          for _ in $(seq 1 30); do
+            # `--fail` makes curl fail on an error status such as 500. Without it, any answer counts.
+            if curl --fail --silent --output /dev/null --max-time 2 http://127.0.0.1:3000/health/live; then
+              echo "The $SERVICE image starts."
+              exit 0
+            fi
+            # A crashed container never answers, so don't wait for the rest of the 30 tries.
+            if [ "$(docker inspect --format '{{.State.Running}}' service-under-test)" != "true" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          # `::error::` shows this line on the PR's checks page, not only in the log.
+          echo "::error::The $SERVICE image does not start. Its log is in this step."
+          # `2>&1`: Node prints a crash to stderr, our logger writes to stdout. We want both.
+          docker logs service-under-test 2>&1
+          exit 1
 
       - name: Print the full report
         env:
