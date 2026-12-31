@@ -123,37 +123,31 @@
           max-height: 80vh;
         }
       }
-      /* With two columns, the page is exactly as high as the window and each column scrolls on its
-         own. So the buttons stay in view while you read older calls. */
+      /* With two columns, the left one scrolls with the page. The header and the calls stay where they
+         are (`sticky`), and a long list of calls scrolls inside its own column. */
       @media (min-width: 50.01rem) {
-        body {
+        header {
+          position: sticky;
+          top: 0;
+          /* In front of the cards that scroll under it. */
+          z-index: 1;
+          height: 4.75rem;
+        }
+        .column.calls {
+          position: sticky;
+          /* The height of the header, plus 1.5rem of space. */
+          top: 6.25rem;
           display: flex;
           flex-direction: column;
-          height: 100vh;
-        }
-        main {
-          flex: 1;
-          grid-template-rows: minmax(0, 1fr);
-          width: 100%;
-          /* Without it, `main` would grow with its content, and the whole page would scroll. */
-          min-height: 0;
-          padding-bottom: 0;
-        }
-        .column {
-          display: flex;
-          flex-direction: column;
-          height: 100%;
-        }
-        .column.inputs {
-          display: block;
-          overflow-y: auto;
+          /* What is left of the window, with 1.5rem of space at the bottom too. */
+          max-height: calc(100vh - 7.75rem);
         }
       }
       #calls {
         overflow-y: auto;
       }
-      /* A scrolling box cuts off everything outside it, also the shadows of the cards. This leaves
-         room for them. */
+      /* `#calls` scrolls, and a scrolling box cuts off everything outside it, also the shadows of the
+         cards. This leaves room for them. The left column gets the same, so that both line up. */
       .column.inputs,
       #calls {
         padding: 0.25rem;
@@ -330,6 +324,19 @@
         margin: 0;
         /* Room for the copy icon, so that a long text doesn't run under it. */
         padding-right: 3rem;
+      }
+      /* A cookie stays on one line, and a long one scrolls sideways. Only the text scrolls, not the
+         whole box: the text ends 3rem before the edge, and the copy icon has its place there. */
+      .copy-box.one-line {
+        margin-top: 0.5rem;
+        border-radius: 0.5rem;
+        background: var(--code);
+      }
+      .copy-box.one-line pre {
+        margin-right: 3rem;
+        padding-right: 0;
+        overflow-x: auto;
+        white-space: pre;
       }
       button.copy {
         position: absolute;
@@ -512,7 +519,7 @@
         </section>
       </div>
 
-      <div class="column">
+      <div class="column calls">
         <div class="calls-title">
           <h2>Calls, newest first</h2>
           <button type="button" id="clearCalls">Clear</button>
@@ -600,20 +607,22 @@
       function showCookies() {
         // The browser gives all readable cookies as one text: `a=1; b=2`.
         const cookies = document.cookie ? document.cookie.split('; ') : [];
-        const blocks = cookies.flatMap((cookie) => {
-          // Only the first `=` ends the name. The value can contain more of them.
-          const [label, ...valueParts] = cookie.split('=');
-          return createCopyBlock({
-            label,
-            text: valueParts.join('='),
-            emptyText: '(empty)',
-          });
+        const boxes = cookies.map((cookie) => {
+          // `a=1` is shown as `a: 1`. Without the `g` flag, this changes only the first `=`. That is
+          // the one after the name; the value can contain more of them.
+          const text = cookie.replace(/=/, ': ');
+          const name = cookie.split('=', 1)[0];
+
+          const box = createElement('div', 'copy-box one-line');
+          box.append(
+            createElement('pre', '', text),
+            createCopyButton(text, name),
+          );
+          return box;
         });
 
         byId('cookies').replaceChildren(
-          ...(blocks.length > 0
-            ? blocks
-            : [createElement('pre', '', '(none)')]),
+          ...(boxes.length > 0 ? boxes : [createElement('pre', '', '(none)')]),
         );
       }
 
