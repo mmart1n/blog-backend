@@ -426,6 +426,14 @@ A data structure for "find the value of this key" in one step, whatever the size
 turns the key into a position in an array, and the value sits there. JavaScript's `Map` and plain
 objects are hash tables, and so is Redis's whole keyspace. Fast lookup, but no order.
 
+### HMAC
+
+A calculation that mixes a text with a secret and gives a short result. The same text and secret
+always give the same result, and without the secret nobody can calculate it. So it proves "I know the
+secret" without sending the secret. Example: the gateway sends Cognito a `SECRET_HASH`, Cognito
+calculates the same with its own copy of the secret, and compares. The 6-digit codes of an
+authenticator app are made with an HMAC too.
+
 ### Hot key
 
 One key that a huge share of all traffic reads or writes, so the one server holding it is overloaded

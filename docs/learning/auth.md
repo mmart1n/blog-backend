@@ -675,6 +675,158 @@ secret, so he can't produce the right hash, and Cognito refuses him before it lo
 - **Calls with Ann's access token don't:** change password, log out everywhere. The access token is
   the proof. Cognito signed it itself, and gave it out only after a login that had the right hash.
 
+### Two-factor authentication (2FA)
+
+We don't use it in this project, but it is very common today, and interviewers ask about it.
+
+**The problem.** Ann uses the same password on our blog and in an old shop. The shop is hacked, and
+Bob now has her password. For us, Bob's login looks exactly like Ann's.
+
+**The idea.** Ask for two proofs of **different kinds**, because a thief rarely gets both:
+
+- something you **know**: a password
+- something you **have**: your phone
+- something you **are**: your fingerprint or your face
+
+A password plus a secret question is not 2FA, because both are things you know. **MFA** (multi-factor
+authentication) means "two or more", so 2FA is one kind of MFA.
+
+**The usual ways:**
+
+| Way | What Ann does | Weak point |
+|---|---|---|
+| Code by email | Types the code from the email | Whoever can read her emails can often reset her password too |
+| Code by SMS | Types the code from the SMS | Bob can trick the phone company into moving her number to his SIM card |
+| Authenticator app | Types the code that the app shows | A fake page can ask her for the code |
+| Passkey | Uses her fingerprint or face | She needs another way in if she loses the device |
+
+#### The authenticator app (TOTP)
+
+This is a separate app on Ann's phone, such as Google Authenticator. It is not our Angular app. TOTP
+means "time-based one-time password".
+
+**Setup, once.** Ann is already logged in:
+
+1. Cognito makes up a random text, the **secret**, for example `K7QX...`. Every user gets their own.
+   If all users shared one, Bob's app would show Ann's codes too.
+2. Our page on Ann's laptop shows the secret as a QR code, and she scans it with her phone. If our
+   page is open on the phone itself, she taps a link or copies the secret into the app.
+3. Ann types the first code from the app into our page, and Cognito checks it. The app and Cognito
+   never talk to each other, so this is how we know that both have the same secret. Without this step,
+   a failed scan would lock her out at the next login.
+
+**Where does the code come from?** From an **[HMAC](glossary.md#hmac)**: a calculation that mixes a text with a secret.
+The same input always gives the same result, and without the secret nobody can calculate it. Here the
+text is the current time, rounded down to 30 seconds, and the result is shortened to 6 digits:
+
+```
+Ann's app:  HMAC(K7QX..., 10:15:30)  ->  482913
+Cognito:    HMAC(K7QX..., 10:15:30)  ->  482913    the same, so the code is right
+```
+
+At 10:16:00 the time in the calculation changes, so the code changes too. The secret stays the same.
+
+**Who cancels the old code?** Nobody. No code is stored anywhere. Cognito calculates the right one at
+the moment Ann sends hers, and an old code simply doesn't match anymore:
+
+```
+10:15:40  Ann sends 482913    Cognito calculates 482913    OK
+10:17:00  Bob sends 482913    Cognito calculates 700254    refused
+```
+
+So both clocks must be about right. Servers usually also accept the code from one step before or
+after, for phones that are a little off.
+
+**Is it offline?** Only creating the code is: the app needs the secret and a clock, nothing else. The
+login itself always needs internet. That helps when Ann is abroad: her laptop is on the hotel's Wi-Fi,
+and her phone has no connection. An SMS might not reach her, but the app still shows the right code.
+
+#### Logging in with a code
+
+The login takes two calls to Cognito instead of one. This is the same for the app, SMS and email:
+
+1. `InitiateAuth` with the email and the password. If they are right, Cognito sends **no tokens**
+   yet. It answers with a **challenge**, which means "now I want the code", and with a text called
+   `Session`, which means "this person has passed step 1".
+2. Angular asks Ann for the code.
+3. `RespondToAuthChallenge` sends the code and the `Session` text. Now the three tokens come back, and
+   the gateway creates the session.
+
+Between the two calls Ann is **not logged in**. If her internet is gone for longer than a few
+minutes, the `Session` text expires, and she starts again with her password.
+
+**A classic mistake** on sites that check passwords themselves: they create the session after the
+password and then only *show* the page that asks for the code. Bob ignores that page, calls the API
+directly, and is in. With Cognito this can hardly happen, because without the second call there are no
+tokens to put into a session.
+
+The code also needs its own strict rate limit: 6 digits are only a million possibilities.
+
+#### Passkeys
+
+A passkey is a **key pair**, like the one that signs a JWT ([section 4](#signing-and-checking)). The
+private key stays with Ann, on her device or synced by Apple or Google. Cognito gets only the public
+key.
+
+**Setup, once.** Ann is logged in and clicks "Add a passkey":
+
+1. The gateway asks Cognito to start, and Cognito sends back the options, with a random text in them.
+2. Angular calls a function of the browser: `navigator.credentials.create(...)`.
+3. The browser hands over to the phone's system (iOS or Android), which shows its own fingerprint or
+   face window.
+4. The phone's system creates the key pair, only for our domain. The public key goes through Angular
+   and the gateway to Cognito.
+
+**Every login.** Ann needs no password and no code. These are two separate ways to log in:
+
+```
+App, SMS or email:  email  ->  password  ->  code  ->  logged in
+Passkey:            email  ->  fingerprint         ->  logged in
+```
+
+The passkey way, step by step:
+
+1. Ann types her email. The gateway starts a login, and Cognito creates a **new** random text.
+2. Angular passes it to `navigator.credentials.get(...)`.
+3. The phone's system asks for the fingerprint, which **unlocks the private key**, and signs the text.
+   Angular sees only the finished signature. The fingerprint never leaves the phone.
+4. The signature goes through the gateway to Cognito, which checks it with the public key and sends
+   the tokens.
+
+The text is new each time, so an old signature that Bob copied is useless.
+
+**Then why have a password at all?** With passkeys, a site doesn't need one, and some new sites have
+none. Most sites keep it for two reasons: users already have one, and it is a way in when the passkey
+is not there, for example on a friend's computer or after losing the phone. The price: as long as the
+password still works alone, Bob can ignore the passkey and try the password. So an account is only as
+safe as its weakest way in. Such a site should ask for a code after the password, or remove the
+password and use another way back in, such as recovery codes.
+
+So a fingerprint is not a separate way to log in to a website. It is the lock on the passkey. That is
+also why a passkey can count as two factors: the device is something Ann has, and the finger is
+something she is. A **security key** is the same idea as a small USB device.
+
+**Why is a passkey safer than a code?** Bob builds a copy of our login page at `b1og.example`. Ann
+types her password and her code there, and Bob's server passes both on to the real site within
+seconds. Bob is in. This is **phishing**, and no typed code protects against it. A passkey belongs to
+one domain: at `b1og.example`, Ann's browser doesn't offer it at all.
+
+#### In Cognito, and the price
+
+| Way | Setup | Plan |
+|---|---|---|
+| Authenticator app | `AssociateSoftwareToken` returns the secret, `VerifySoftwareToken` checks the first code | Any |
+| SMS | The phone number must be confirmed | Any, but each SMS costs money |
+| Email | The email must be confirmed | Essentials or higher, and it needs SES |
+| Passkey | `StartWebAuthnRegistration`, then `CompleteWebAuthnRegistration` | Essentials or higher |
+
+2FA can be off, optional or required for the whole user pool. If it is optional,
+`SetUserMFAPreference` turns it on for one user.
+
+The real cost is **lost phones**. Many sites hand out one-time recovery codes during the setup. Without
+them, someone must turn 2FA off for the user, after checking who is asking. That check is then the
+weakest point: Bob will call, say that he is Ann, and that she lost her phone.
+
 ### Things to know
 
 - **Cancelled tokens still pass a local check.** After `GlobalSignOut`, Cognito itself refuses the
@@ -982,6 +1134,19 @@ gateway itself, because the key is there.
 **How do you avoid telling an attacker which emails are registered?**
 The same answer for "unknown email" and "wrong password", and neutral answers for register and forgot
 password. Response times should be similar too, and rate limits make testing a long list slow.
+
+**How does two-factor authentication with an authenticator app work?**
+During the setup, the server creates a secret for the user, and the user scans it into an app such as
+Google Authenticator. At every login, the app calculates a 6-digit code from that secret and the
+current time, and the server does the same calculation. If the codes match, the user has the phone. The
+app needs no internet for that. The important rule: the password alone must not create a session, only
+the password and the code together.
+
+**Which second factor would you choose?**
+Passkeys first, and an authenticator app as the alternative. A typed code can be stolen by a fake page
+that passes it on at once. A passkey can't, because the browser uses it only on the domain it was made
+for. SMS is weaker, because a phone number can be moved to another SIM card, but it is still much
+better than only a password. I would also plan what happens when a user loses the phone.
 
 **What is the difference between an ID token and an access token?**
 The ID token tells the app who logged in. The access token is for calling an API. An API should accept
