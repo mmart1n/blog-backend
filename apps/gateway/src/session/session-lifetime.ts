@@ -18,7 +18,7 @@ const ABSOLUTE_SESSION_DURATION_MS = ABSOLUTE_SESSION_DURATION_S * 1_000;
 // someone could open the page weeks later and still be Ann. So the 30 days are only for people who
 // tick "remember me", which they should do on their own device.
 const IDLE_WITHOUT_REMEMBER_ME_MS = 24 * 3_600_000;
-const IDLE_WITH_REMEMBER_ME_MS = 30 * 24 * 3_600_000;
+export const IDLE_WITH_REMEMBER_ME_MS = 30 * 24 * 3_600_000;
 
 /** The expiry to set on a session now, in seconds. */
 // Used in two moments: at the login, when the session is created, and on every later request, when its

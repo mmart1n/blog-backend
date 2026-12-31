@@ -92,6 +92,13 @@ ENV NODE_ENV=production
 # rewrite its own code.
 COPY --from=prod-deps /repo/package.json ./
 COPY --from=prod-deps /repo/node_modules ./node_modules
+# npm puts almost every package into the folder above. The exception: two versions of one package.
+# Express needs `cookie` 0.7, the gateway needs `cookie` 2, and npm puts the second one here.
+# Without this line, Node would find only Express's old version, and the gateway would crash at the
+# start: "Named export 'parseCookie' not found". The tests can't see that, because they don't use the
+# image. If the gateway ever has no such package left, npm doesn't create the folder, this line fails
+# the build, and it can be deleted. If a lib gets such a folder, it needs its own line.
+COPY --from=prod-deps /repo/apps/gateway/node_modules apps/gateway/node_modules
 COPY --from=build /repo/libs/config/package.json libs/config/
 COPY --from=build /repo/libs/config/dist libs/config/dist
 COPY --from=build /repo/libs/contracts/package.json libs/contracts/
