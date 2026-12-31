@@ -1,9 +1,9 @@
-import { timingSafeEqual } from 'node:crypto';
 import type { Request, RequestHandler } from 'express';
 import { ServiceUnavailableError } from '@blog/http';
 import type { Session } from './session.schema.ts';
 import { readSessionCookies } from './session-cookies.ts';
 import type { SessionStore } from './session-store.ts';
+import { isSameSecret } from './is-same-secret.ts';
 
 /** Who sent the request, as far as we can tell from the two cookies. */
 // Each status has its own type, with exactly the fields that belong to it. So `active` always has a
@@ -31,24 +31,6 @@ declare module 'express-serve-static-core' {
     // Optional, because not every request is checked. The probes under `/health` are not.
     sessionCheck?: SessionCheck;
   }
-}
-
-/** Whether two secret texts are the same. */
-export function isSameSecret(expected: string, actual: string): boolean {
-  const expectedBuffer = Buffer.from(expected);
-  const actualBuffer = Buffer.from(actual);
-
-  // `timingSafeEqual` throws if the lengths differ. Anyone can send a value of any length, so without
-  // this check, a strange value would end in a 500. It shows nothing secret: the length of our values
-  // is always the same, and everyone can read it in this public code.
-  if (expectedBuffer.length !== actualBuffer.length) {
-    return false;
-  }
-
-  // Why not `===`? It can stop at the first character that is different. So a value that starts right
-  // takes a tiny bit longer, and by measuring that, someone could find the secret character by
-  // character (a timing attack). This function always takes the same time.
-  return timingSafeEqual(expectedBuffer, actualBuffer);
 }
 
 /** Finds out which of the four cases this request is. */

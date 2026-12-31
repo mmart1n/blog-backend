@@ -7,6 +7,7 @@ import { captureLogger } from '@blog/observability/testing';
 import type { Session } from '../session/session.schema.ts';
 import type { SessionStore } from '../session/session-store.ts';
 import { authRoutes } from './auth.routes.ts';
+import { createAuthService } from './auth.service.ts';
 
 // The routes with their real limiters, schemas, controllers and service. Only Cognito and the session
 // store are replaced, by functions that remember how they were called. What the real ones do is
@@ -115,14 +116,15 @@ function buildApp() {
     revokeToken: vi.fn(() => Promise.resolve()),
     shutdown: vi.fn(),
   };
+  const { logger } = captureLogger();
   const app = express();
   app.use(express.json());
   app.use(
     authRoutes({
       cognito,
-      sessionStore,
       rateLimitStore: () => new MemoryStore(),
-      logger: captureLogger().logger,
+      logger,
+      authService: createAuthService({ cognito, sessionStore, logger }),
     }),
   );
   app.use(errorHandler());

@@ -21,6 +21,8 @@ import type { Cognito } from './auth/cognito.ts';
 import type { SessionStore } from './session/session-store.ts';
 import { loadSession } from './session/load-session.ts';
 import { userOrIpKey } from './rate-limit/user-or-ip-key.ts';
+import { createAuthService } from './auth/auth.service.ts';
+import { enforceSession } from './session/enforce-session.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -106,6 +108,14 @@ export interface AppOptions {
 
 export function createApp(options: AppOptions): Express {
   const app = express();
+
+  // Created once, when the app starts, and used by every request. Both the logout route and the session
+  // check need it, so a session always ends in the same way.
+  const authService = createAuthService({
+    cognito: options.cognito,
+    sessionStore: options.sessionStore,
+    logger: options.logger,
+  });
 
   // Behind nginx, every connection comes from nginx, and the real client is in `X-Forwarded-For`,
   // a list that each proxy appends to. A number tells Express how many entries, counted from the
@@ -242,7 +252,23 @@ export function createApp(options: AppOptions): Express {
       cognito: options.cognito,
       rateLimitStore: options.rateLimitStore,
       logger: options.logger,
+      authService,
+    }),
+  );
+
+  // Acts on what `loadSession` has found: ends broken sessions, checks the CSRF header on writes and
+  // extends good sessions.
+  //
+  // The place decides which routes are protected:
+  // - The routes above are not. Register, login and logout must work with old cookies. Otherwise, Ann
+  //   could not log in again after her session has expired: she would get a 401 for her old cookies.
+  // - Every route below is. So put new routes here, and nobody has to remember the check.
+  app.use(
+    '/api/v1',
+    enforceSession({
+      authService,
       sessionStore: options.sessionStore,
+      logger: options.logger,
     }),
   );
 

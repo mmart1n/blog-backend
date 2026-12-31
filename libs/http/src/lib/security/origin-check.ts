@@ -22,6 +22,13 @@ import { ForbiddenError } from '../errors/app-error.ts';
  */
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** Whether requests with this method only read. */
+// Exported, because the gateway's session check needs the same rule: only writes must send the CSRF
+// value. With a second list there, the two could disagree one day.
+export function isSafeMethod(method: string): boolean {
+  return SAFE_METHODS.has(method);
+}
+
 /**
  * Whether a request's `Origin` header is on the allowlist. Exported on its own so the WebSocket
  * handshake (M13), which has no Express middleware, uses the same rule.
@@ -49,7 +56,7 @@ export function requireAllowedOrigin(
 ): RequestHandler {
   return (req, _res, next) => {
     if (
-      SAFE_METHODS.has(req.method) ||
+      isSafeMethod(req.method) ||
       isAllowedOrigin(req.headers.origin, allowedOrigins)
     ) {
       // Allowed: hand the request on. Without this call Express would wait forever, and every

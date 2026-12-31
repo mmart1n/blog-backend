@@ -183,6 +183,34 @@ This `401` is only about the login that was just tried. It doesn't end a session
 
 For the FE: show "Wrong email or password, or email not confirmed", with links to send a new code and to reset the password. Keep the email in the form and empty the password field.
 
+## AUTH_SESSION_INVALIDATED
+
+**Status:** 401
+
+The browser sent login cookies, but they are no valid login:
+- the session has expired, or was ended on another device
+- one of the two cookies is missing, for example after a logout without a network
+- the two cookies don't belong together
+
+The request was not processed. If the session still existed, it has ended now. The answer clears both cookies, so the next request is anonymous.
+
+Every endpoint except the health check, registration, login and logout can answer this, also one that needs no login, such as reading a post.
+
+For the FE:
+- **A read:** send the same request once more. It has no cookies now, so public content arrives as for any visitor.
+- **A write:** show "Your session has expired" with a way to log in. Keep what the user has typed.
+- **If the page already shows the user as logged out,** for example after a logout without a network, show no message.
+
+## CSRF_TOKEN_INVALID
+
+**Status:** 403
+
+A write (`POST`, `PUT`, `PATCH`, `DELETE`) from a logged-in user came without the `X-CSRF-Token` header, or its value doesn't belong to the session. This is a defence against cross-site request forgery (CSRF), next to the `Origin` check: another site can make the browser send the cookies, but it can't read the value.
+
+Nothing was changed, and the user stays logged in.
+
+For the FE: read the `__Host-csrf` cookie again before every write, and send its value in the header. Don't keep it in a variable: after a login in another tab, that value is too old. If the cookie is not there, leave the header out.
+
 ## AUTH_UNAVAILABLE
 
 **Status:** 503

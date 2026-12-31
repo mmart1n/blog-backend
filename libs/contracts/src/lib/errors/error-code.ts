@@ -61,6 +61,14 @@ export const errorCodeSchema = z.enum([
   // is registered. The FE can offer both ways out next to the error: "Forgot password" and "Send me
   // a new code". This 401 only comes from a login. It doesn't mean that a session has ended.
   'AUTH_CREDENTIALS_INVALID',
+  // 401: the browser sent cookies, but they are no valid login (anymore): the session has expired or
+  // was ended, or one of the two cookies is missing. The answer clears both cookies, so the next
+  // request is anonymous. Any route can answer this, also one that needs no login.
+  'AUTH_SESSION_INVALIDATED',
+  // 403: a write from a logged-in user came without the `X-CSRF-Token` header, or with a wrong value.
+  // Nothing was changed, and the user stays logged in. Our own FE only gets this if it has a bug or
+  // sent an old value.
+  'CSRF_TOKEN_INVALID',
 ]);
 
 /**

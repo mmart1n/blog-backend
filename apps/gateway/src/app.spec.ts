@@ -591,8 +591,9 @@ describe('gateway rate limiting', () => {
   });
 });
 
-// What the check decides is tested in `session/load-session.spec.ts`. These prove where it runs.
-describe('gateway session loading', () => {
+// What the check decides is tested in `session/load-session.spec.ts` and
+// `session/enforce-session.spec.ts`. These prove where its two halves run.
+describe('gateway session check', () => {
   const BOTH_COOKIES = '__Host-sid=session-id-1; __Host-csrf=csrf-1';
 
   function buildAppWithFind() {
@@ -617,6 +618,25 @@ describe('gateway session loading', () => {
 
     // The probes must work without Redis, or an outage could get healthy containers restarted.
     expect(find).not.toHaveBeenCalled();
+  });
+
+  it('ends a broken session, but not on the auth routes', async () => {
+    const { app } = buildAppWithFind();
+
+    // There is no route here, so a 404 would mean that the check never ran.
+    const other = await request(app)
+      .get('/api/v1/anything')
+      .set('Cookie', BOTH_COOKIES);
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', BOTH_COOKIES)
+      .send({ email: 'ann@example.com', password: 'x', rememberMe: false });
+
+    expect(other.status).toBe(401);
+    expect(other.body.code).toBe('AUTH_SESSION_INVALIDATED');
+    // Otherwise, nobody could log in again after their session has expired.
+    expect(login.status).toBe(200);
   });
 
   it('refuses a forged write before it looks for the session', async () => {
