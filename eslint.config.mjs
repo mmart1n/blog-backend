@@ -17,7 +17,39 @@ export default [
   {
     files: ['**/*.ts'],
     plugins: { '@typescript-eslint': tseslint.plugin, 'import-x': importX },
+    languageOptions: {
+      parserOptions: {
+        // Gives the rules the types of our code. `no-floating-promises` below needs them: the text
+        // `authService.logout(sessionId)` doesn't show that it returns a promise, only its type does.
+        //
+        // For each file, ESLint finds the `tsconfig.json` of its project by itself. A `.ts` file
+        // that no `tsconfig` includes fails the lint with "was not found by the project service".
+        projectService: true,
+        // The search for a `tsconfig.json` stops at this folder, the root of the repo.
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
     rules: {
+      // Finds a forgotten `await`. Example: the logout controller calls
+      // `authService.logout(sessionId)` without `await`, and Redis is down. The user gets a 204
+      // although the session still exists. The error comes later, when nobody can catch it any more,
+      // so it reaches the crash handler and stops the whole service.
+      //
+      // To start something and not wait for it on purpose, write `void` in front of the call, and a
+      // comment that says why. `void` only silences this rule, it catches no error: the function
+      // must handle its own.
+      '@typescript-eslint/no-floating-promises': 'error',
+      // Finds a promise in a place that can't wait for it. The rule above misses these two:
+      //
+      // 1. A promise as a condition: `const saved = save(); if (saved) { ... }`. The `if` is always
+      //    true, even when `save` would answer `false`, because a promise is an object.
+      //
+      // 2. An async function given to something that ignores its promise, such as `forEach`,
+      //    `setInterval` or `process.on`. They don't wait for it, and nobody catches its error. For a
+      //    list, use `for...of` with `await`, or `await Promise.all(list.map(...))`.
+      //
+      // Async route handlers are allowed: Express 5 catches their errors and calls our error handler.
+      '@typescript-eslint/no-misused-promises': 'error',
       // CLAUDE.md: no `any` without a comment explaining why (use an eslint-disable with reason).
       '@typescript-eslint/no-explicit-any': 'error',
       // No circular imports: file A imports B, and B (directly or through others) imports A. One of

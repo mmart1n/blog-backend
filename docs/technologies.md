@@ -118,6 +118,10 @@ For the HTTP headers we use, and the ones worth knowing, see [http-headers.md](h
 - **Gap it fills:** the compiler checks types, not intent. ESLint enforces project rules the compiler cannot, for example that only `libs/config` reads `process.env`.
 - **Where:** `npm run lint`, and in CI.
 - **A rule worth knowing: `preserve-caught-error`** (on since ESLint 10). When you catch an error and throw a new one, pass the old one on: `new Error('...', { cause: error })`. Without it, the log shows only the new error, and what really went wrong is lost.
+- **Two rules against forgotten promises: `no-floating-promises` and `no-misused-promises`.** TypeScript accepts a call to an async function without `await`. The code then goes on before the work is done, and an error in it is caught by nobody, which stops the whole service. The first rule finds the forgotten `await`. The second finds a promise in a place that can't wait for it: as a condition (`if (promise)` is always true), or an async function given to `forEach` or `setInterval`.
+  - **On purpose:** `void doWork()` says "I don't wait for this". It only silences the rule and catches no error, so `doWork` must handle its own.
+  - **Limit:** a promise stored in a variable that is never awaited (`const result = save();`) is not reported.
+  - **Price:** both rules need the types of the code ("typed linting"), so ESLint loads the TypeScript project first. Linting the whole repo without the cache went from about 3 to about 6 seconds.
 - **Pitfall: `@eslint/js` must be installed separately.** It holds ESLint's recommended rules, and Nx's plugin needs it. ESLint 9 brought it along, ESLint 10 does not, and every Nx command then fails with `Cannot find module '@eslint/js'`. Nothing in our code imports it, so it looks unused in `package.json`: don't remove it.
 
 **eslint-plugin-import-x**
