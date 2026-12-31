@@ -21,6 +21,24 @@ const REGISTER_INPUT = {
 };
 const CONFIRM_INPUT = { email: EMAIL, confirmationCode: CODE };
 const RESEND_INPUT = { email: EMAIL };
+const LOGIN_INPUT = { email: EMAIL, password: PASSWORD, rememberMe: true };
+const REFRESH_TOKEN = 'refresh-token-1';
+
+// What Cognito sends after a successful login. Only the ID token has to be a real JWT
+// (`header.payload.signature`), because it is the only one that we read.
+const ID_TOKEN_PAYLOAD = Buffer.from(
+  JSON.stringify({
+    sub: 'user-1',
+    email: EMAIL,
+    given_name: 'Ann',
+    family_name: 'Lee',
+  }),
+).toString('base64url');
+const LOGIN_TOKENS = {
+  IdToken: `header.${ID_TOKEN_PAYLOAD}.signature`,
+  AccessToken: 'access-token-1',
+  RefreshToken: REFRESH_TOKEN,
+};
 
 // What Cognito sends when it refuses a call: the error's name, and a text.
 interface CognitoError {
@@ -40,6 +58,8 @@ describe('createCognito', () => {
   let cognito: ReturnType<typeof createCognito>;
   // The error that the fake Cognito answers with. `undefined` means success.
   let nextError: CognitoError | undefined;
+  // What the fake Cognito answers with on success. Only `login` reads something from it.
+  let nextAnswer: Record<string, unknown>;
   // Every request that reached the fake Cognito.
   let received: { operation: string; body: Record<string, unknown> }[];
 
@@ -80,12 +100,11 @@ describe('createCognito', () => {
         // Sends the body and finishes the answer. Without `end`, the SDK would keep waiting for more.
         res.end(
           // The body, in Cognito's format. `__type` is the error's name: the SDK reads it and creates
-          // the matching class, for example `UserNotFoundException`. A success is an empty object,
-          // because our code doesn't read anything from it.
+          // the matching class, for example `UserNotFoundException`.
           JSON.stringify(
             nextError
               ? { __type: nextError.name, message: nextError.message ?? 'no' }
-              : {},
+              : nextAnswer,
           ),
         );
       });
@@ -111,6 +130,7 @@ describe('createCognito', () => {
 
   beforeEach(() => {
     nextError = undefined;
+    nextAnswer = {};
     received = [];
     log.clear();
     // A new one for each test, because it holds the circuit breaker. Otherwise the outages of one
@@ -124,8 +144,8 @@ describe('createCognito', () => {
     cognito.shutdown();
   });
 
-  // The fields that every call must send. The hash is the fixed value from `secret-hash.spec.ts`,
-  // for the same email, client id and secret.
+  // The fields that `register`, `confirm` and `resendCode` must send. The hash is the fixed value
+  // from `secret-hash.spec.ts`, for the same email, client id and secret.
   const IDENTITY = {
     ClientId: 'test-client',
     SecretHash: 'b5JEY1oRrMzbFRlrpOAY7em6eBqoImOF9OLPqmDHQX0=',
@@ -167,6 +187,45 @@ describe('createCognito', () => {
 
       expect(received).toEqual([
         { operation: 'ResendConfirmationCode', body: IDENTITY },
+      ]);
+    });
+
+    it('login sends the email, the password and the hash of the secret', async () => {
+      nextAnswer = { AuthenticationResult: LOGIN_TOKENS };
+
+      await cognito.login(LOGIN_INPUT);
+
+      // The hash, never the secret itself: with the secret here, Cognito would refuse every login.
+      // `rememberMe` is missing on purpose. It is about our session, and Cognito doesn't know it.
+      expect(received).toEqual([
+        {
+          operation: 'InitiateAuth',
+          body: {
+            ClientId: 'test-client',
+            AuthFlow: 'USER_PASSWORD_AUTH',
+            AuthParameters: {
+              USERNAME: EMAIL,
+              PASSWORD,
+              SECRET_HASH: IDENTITY.SecretHash,
+            },
+          },
+        },
+      ]);
+    });
+
+    it('revokeToken sends the token and the secret itself', async () => {
+      await cognito.revokeToken(REFRESH_TOKEN);
+
+      // The only call that wants the secret and not a hash of it.
+      expect(received).toEqual([
+        {
+          operation: 'RevokeToken',
+          body: {
+            ClientId: 'test-client',
+            ClientSecret: 'test-secret',
+            Token: REFRESH_TOKEN,
+          },
+        },
       ]);
     });
   });
@@ -265,17 +324,104 @@ describe('createCognito', () => {
     );
   });
 
-  // The rest is the same for all three calls, so each test runs once per call.
+  describe('login', () => {
+    it('returns the user and the two tokens for the session', async () => {
+      nextAnswer = { AuthenticationResult: LOGIN_TOKENS };
+
+      // Without the ID token. We have read the user from it and don't need it anymore.
+      await expect(cognito.login(LOGIN_INPUT)).resolves.toEqual({
+        userId: 'user-1',
+        email: EMAIL,
+        givenName: 'Ann',
+        familyName: 'Lee',
+        role: 'user',
+        accessToken: 'access-token-1',
+        refreshToken: REFRESH_TOKEN,
+      });
+    });
+
+    it.each([
+      // The password is wrong.
+      'NotAuthorizedException',
+      // No account has this email.
+      'UserNotFoundException',
+      'UserNotConfirmedException',
+      'PasswordResetRequiredException',
+    ])('answers AUTH_CREDENTIALS_INVALID for %s', async (name) => {
+      nextError = { name };
+
+      // One answer for all of them. With different ones, anyone could find out who is registered.
+      await expect(cognito.login(LOGIN_INPUT)).rejects.toMatchObject({
+        status: 401,
+        code: ErrorCode.AUTH_CREDENTIALS_INVALID,
+      });
+      // The real reason is only in the log. 30 is `info` in pino: a typo in a password is normal.
+      expect(log.onlyLine()).toMatchObject({
+        level: 30,
+        msg: 'Login refused',
+        err: { type: name },
+      });
+    });
+
+    it.each(['IdToken', 'AccessToken', 'RefreshToken'])(
+      'throws if Cognito sends no %s',
+      async (token) => {
+        nextAnswer = {
+          AuthenticationResult: { ...LOGIN_TOKENS, [token]: undefined },
+        };
+
+        await expect(cognito.login(LOGIN_INPUT)).rejects.toThrow(
+          'Cognito accepted the login but sent no tokens',
+        );
+      },
+    );
+
+    it('throws if Cognito wants one more step from the user', async () => {
+      // This is what Cognito sends if someone turns on a second factor in the user pool. The password
+      // was right, but the user must not be logged in yet.
+      nextAnswer = { ChallengeName: 'SOFTWARE_TOKEN_MFA', Session: 'step-1' };
+
+      await expect(cognito.login(LOGIN_INPUT)).rejects.toThrow(
+        'Cognito accepted the login but sent no tokens',
+      );
+    });
+  });
+
+  describe('revokeToken', () => {
+    it.each<CognitoError>([
+      // Cognito is down.
+      { name: 'InternalErrorException', status: 500 },
+      // Our mistake. The other calls throw for this one.
+      WRONG_CLIENT_SECRET,
+      { name: 'ResourceNotFoundException' },
+    ])('only logs a warning for $name', async (error) => {
+      nextError = error;
+
+      // Our session is already deleted at this point, so the user is logged out. An error would tell
+      // them the opposite.
+      await expect(cognito.revokeToken(REFRESH_TOKEN)).resolves.toBeUndefined();
+      // 40 is `warn` in pino. The token stays valid at Cognito, so we want to see this.
+      expect(log.onlyLine()).toMatchObject({
+        level: 40,
+        msg: 'Refresh token could not be cancelled at logout',
+      });
+    });
+  });
+
+  // The rest is the same for these four calls, so each test runs once per call. `revokeToken` is not
+  // one of them, because it never throws.
   describe.each([
     { call: 'register', run: () => cognito.register(REGISTER_INPUT) },
     { call: 'confirm', run: () => cognito.confirm(CONFIRM_INPUT) },
     { call: 'resendCode', run: () => cognito.resendCode(RESEND_INPUT) },
+    { call: 'login', run: () => cognito.login(LOGIN_INPUT) },
   ])('$call', ({ run }) => {
     it('does not hide a wrong client secret', async () => {
       nextError = WRONG_CLIENT_SECRET;
 
-      // The same error name as "already confirmed", which `confirm` and `resendCode` do hide. If
-      // they hid this one too, registration would be broken for everyone, and we would not know.
+      // The same error name as "already confirmed", which `confirm` and `resendCode` do hide, and as
+      // "wrong password" in `login`. If they hid this one too, registration and login would be broken
+      // for everyone, and we would not know.
       await expect(run()).rejects.toMatchObject({
         name: 'NotAuthorizedException',
       });
@@ -327,10 +473,13 @@ describe('createCognito', () => {
 
   it('gives every call a signal that can cancel it', async () => {
     const send = vi.spyOn(client, 'send');
+    nextAnswer = { AuthenticationResult: LOGIN_TOKENS };
 
     await cognito.register(REGISTER_INPUT);
     await cognito.confirm(CONFIRM_INPUT);
     await cognito.resendCode(RESEND_INPUT);
+    await cognito.login(LOGIN_INPUT);
+    await cognito.revokeToken(REFRESH_TOKEN);
 
     // Without the signal, a call that hangs would go on after our 5 s limit. Checking the signal
     // takes no time, while waiting for the limit would make the test 5 s long. That the signal
@@ -345,12 +494,14 @@ describe('createCognito', () => {
       expect.any(AbortSignal),
       expect.any(AbortSignal),
       expect.any(AbortSignal),
+      expect.any(AbortSignal),
+      expect.any(AbortSignal),
     ]);
     send.mockRestore();
   });
 
   describe('circuit breaker', () => {
-    it('stops calling Cognito after repeated outages, for all three calls', async () => {
+    it('stops calling Cognito after repeated outages, for all calls', async () => {
       nextError = { name: 'InternalErrorException', status: 500 };
       for (let i = 0; i < 10; i++) {
         await expect(cognito.register(REGISTER_INPUT)).rejects.toThrow();
@@ -378,10 +529,24 @@ describe('createCognito', () => {
       nextError = undefined;
       await expect(cognito.register(REGISTER_INPUT)).resolves.toBeUndefined();
     });
+
+    it('stays closed when many logins have a wrong password', async () => {
+      nextError = { name: 'NotAuthorizedException' };
+      for (let i = 0; i < 20; i++) {
+        await expect(cognito.login(LOGIN_INPUT)).rejects.toThrow();
+      }
+
+      // Otherwise someone could send wrong passwords on purpose, and nobody could log in.
+      nextError = undefined;
+      nextAnswer = { AuthenticationResult: LOGIN_TOKENS };
+      await expect(cognito.login(LOGIN_INPUT)).resolves.toMatchObject({
+        userId: 'user-1',
+      });
+    });
   });
 
-  it('never logs the email, the password or the code', async () => {
-    // Every error that writes a log line, for all three calls. Whether a call throws doesn't matter
+  it('never logs the email, the password, the code, the token or the secret', async () => {
+    // Every error that writes a log line, for all calls. Whether a call throws doesn't matter
     // here, so `allSettled`, which waits for all of them and never fails.
     for (const name of [
       'UsernameExistsException',
@@ -394,6 +559,8 @@ describe('createCognito', () => {
         cognito.register(REGISTER_INPUT),
         cognito.confirm(CONFIRM_INPUT),
         cognito.resendCode(RESEND_INPUT),
+        cognito.login(LOGIN_INPUT),
+        cognito.revokeToken(REFRESH_TOKEN),
       ]);
     }
 
@@ -403,5 +570,7 @@ describe('createCognito', () => {
     expect(log.output()).not.toContain(EMAIL);
     expect(log.output()).not.toContain(PASSWORD);
     expect(log.output()).not.toContain(CODE);
+    expect(log.output()).not.toContain(REFRESH_TOKEN);
+    expect(log.output()).not.toContain('test-secret');
   });
 });

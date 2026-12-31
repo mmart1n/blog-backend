@@ -22,12 +22,23 @@ const silentLogger = createLogger({
 // before the test reaches what it is about.
 const TEST_ORIGIN = 'https://localhost';
 
-// Stands in for Cognito: every call succeeds and does nothing. So these tests need no Cognito, and
-// no email is sent. The real calls are tested in `auth/cognito.spec.ts`.
+// Stands in for Cognito: every call succeeds and does nothing, and every login is Ann's. So these
+// tests need no Cognito, and no email is sent. The real calls are tested in `auth/cognito.spec.ts`.
 const fakeCognito: Cognito = {
   register: () => Promise.resolve(),
   confirm: () => Promise.resolve(),
   resendCode: () => Promise.resolve(),
+  login: () =>
+    Promise.resolve({
+      userId: 'user-1',
+      email: 'ann@example.com',
+      givenName: 'Ann',
+      familyName: 'Lee',
+      role: 'user',
+      accessToken: 'access-token-1',
+      refreshToken: 'refresh-token-1',
+    }),
+  revokeToken: () => Promise.resolve(),
   shutdown: () => undefined,
 };
 

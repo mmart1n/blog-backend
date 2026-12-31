@@ -5,14 +5,18 @@ import {
   CognitoIdentityProviderServiceException,
   ConfirmSignUpCommand,
   ExpiredCodeException,
+  InitiateAuthCommand,
   InvalidParameterException,
   LimitExceededException,
   NotAuthorizedException,
+  PasswordResetRequiredException,
   ResendConfirmationCodeCommand,
+  RevokeTokenCommand,
   SignUpCommand,
   TooManyFailedAttemptsException,
   TooManyRequestsException,
   UsernameExistsException,
+  UserNotConfirmedException,
   UserNotFoundException,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { ErrorCode } from '@blog/contracts';
@@ -21,10 +25,13 @@ import type { Logger } from '@blog/observability';
 import { createProtectedDependency } from '@blog/resilience';
 import type {
   ConfirmInput,
+  LoginInput,
   RegisterInput,
   ResendCodeInput,
 } from './auth.schemas.ts';
 import { createSecretHash } from './secret-hash.ts';
+import type { Session } from '../session/session.schema.ts';
+import { readIdToken } from './id-token.ts';
 
 // The only file that knows Cognito's error names. Everything else sees our own errors, or nothing.
 //
@@ -48,6 +55,18 @@ const CODE_REFUSED = [
   // reach these limits, so a different answer would show that it does.
   TooManyFailedAttemptsException,
   LimitExceededException,
+];
+
+// Cognito's reasons to refuse a login. All of them become one error of ours, too.
+const LOGIN_REFUSED = [
+  // The user has not typed in the code from the email yet.
+  UserNotConfirmedException,
+  // An admin has reset the password in Cognito, so the user must choose a new one first.
+  PasswordResetRequiredException,
+  // The password is wrong.
+  NotAuthorizedException,
+  // No account has this email.
+  UserNotFoundException,
 ];
 
 /** Is Cognito in trouble? `false` means that it works and just said no. */
@@ -94,7 +113,7 @@ function isWrongClientSecret(error: unknown): boolean {
   );
 }
 
-// The next three functions decide what a failed call means for the user, one function per call.
+// The next four functions decide what a failed call means for the user, one function per call.
 // Returning means "treat it as a success", so the user notices nothing. Throwing means that the user
 // gets an error.
 
@@ -158,6 +177,37 @@ function handleConfirmError(error: unknown): never {
   // Two kinds of errors are left: our 503 from `callCognito`, which must reach the user as it is,
   // and errors we don't expect, such as a user pool that doesn't exist. Those become a 500, so we
   // find out about them.
+  throw error;
+}
+
+/** After a failed `login`. Always throws. */
+// If Cognito refuses the login, the error is always `AUTH_CREDENTIALS_INVALID`, whatever the reason.
+// With "no such account" for one email and "wrong password" for another, anyone could find out who
+// is registered.
+//
+// The price: a user who never confirmed their email doesn't learn that this is the reason. That is
+// why the error's title names both: "Wrong email or password, or email not confirmed".
+function handleLoginError(error: unknown, logger: Logger): never {
+  // First, for the same reason as in `handleConfirmError`: a wrong client secret and a wrong
+  // password are both a `NotAuthorizedException`. The other way round, every user would read "wrong
+  // password", and we would never hear about our mistake.
+  if (isWrongClientSecret(error)) {
+    throw error;
+  }
+
+  if (LOGIN_REFUSED.some((type) => error instanceof type)) {
+    // The user doesn't see the real reason, but the log does. Many of these lines in a short time
+    // can mean that someone is guessing passwords.
+    logger.info({ err: error }, 'Login refused');
+
+    throw new AppError({
+      status: 401,
+      code: ErrorCode.AUTH_CREDENTIALS_INVALID,
+      cause: error,
+    });
+  }
+
+  // The same two kinds as in `handleConfirmError`: our 503, and errors we don't expect.
   throw error;
 }
 
@@ -263,12 +313,13 @@ export function createCognito({
       }
 
       // Not an outage: Cognito answered, for example "wrong code" or "email taken". What that means
-      // depends on the call, so the three `handle...Error` functions above decide.
+      // depends on the call, so the code around each call below decides.
       throw error;
     }
   }
 
-  /** The fields that all three calls need: which app is calling, and for which user. */
+  /** Which app is calling, and for which user: `register`, `confirm` and `resendCode` send this. */
+  // `login` and `revokeToken` can't use it, because Cognito wants other fields there.
   function identify(email: string) {
     return {
       ClientId: clientId,
@@ -328,6 +379,81 @@ export function createCognito({
         );
       } catch (error: unknown) {
         handleResendCodeError(error, logger);
+      }
+    },
+
+    /** Checks the email and the password. Returns the user and their tokens, for the new session. */
+    async login(
+      input: LoginInput,
+    ): Promise<Omit<Session, 'csrfToken' | 'createdAt' | 'rememberMe'>> {
+      try {
+        const authCommandResponse = await callCognito((signal) =>
+          client.send(
+            new InitiateAuthCommand({
+              ClientId: clientId,
+              // We send the password itself, over HTTPS, and Cognito compares it.
+              AuthFlow: 'USER_PASSWORD_AUTH',
+              AuthParameters: {
+                USERNAME: input.email,
+                PASSWORD: input.password,
+                SECRET_HASH: createSecretHash({
+                  username: input.email,
+                  clientId,
+                  clientSecret,
+                }),
+              },
+            }),
+            { abortSignal: signal },
+          ),
+        );
+
+        const result = authCommandResponse.AuthenticationResult;
+
+        // Cognito can answer without an error and still send no tokens: when it wants one more step
+        // from the user, such as a second factor. Our user pool has no such step, so this would mean
+        // that someone changed its settings. It becomes a 500, so we find out.
+        if (
+          result?.AccessToken === undefined ||
+          result.IdToken === undefined ||
+          result.RefreshToken === undefined
+        ) {
+          throw new Error('Cognito accepted the login but sent no tokens');
+        }
+
+        return {
+          ...readIdToken(result.IdToken),
+          accessToken: result.AccessToken,
+          refreshToken: result.RefreshToken,
+        };
+      } catch (error: unknown) {
+        handleLoginError(error, logger);
+      }
+    },
+
+    /** Cancels a refresh token at logout, so nobody can get new tokens with it. Never throws. */
+    // Why never? Our session is already deleted when this runs, so the user is logged out. An error
+    // would tell them the opposite.
+    //
+    // The price: if the call fails, the token stays valid at Cognito until it expires. The risk is
+    // small. Our only copy was in the deleted session, and using it also needs our client secret.
+    async revokeToken(refreshToken: string): Promise<void> {
+      try {
+        await callCognito((signal) =>
+          client.send(
+            new RevokeTokenCommand({
+              ClientId: clientId,
+              // The secret itself. Only this call wants it; the others want a hash made with it.
+              ClientSecret: clientSecret,
+              Token: refreshToken,
+            }),
+            { abortSignal: signal },
+          ),
+        );
+      } catch (error: unknown) {
+        logger.warn(
+          { err: error },
+          'Refresh token could not be cancelled at logout',
+        );
       }
     },
 

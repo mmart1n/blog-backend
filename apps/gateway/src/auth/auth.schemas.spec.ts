@@ -1,5 +1,6 @@
 import {
   confirmSchema,
+  loginSchema,
   registerSchema,
   resendCodeSchema,
 } from './auth.schemas.ts';
@@ -149,6 +150,67 @@ describe('resendCodeSchema', () => {
   });
 });
 
+describe('loginSchema', () => {
+  const VALID_LOGIN_BODY = {
+    email: 'ann@example.com',
+    password: 'Password1!',
+    rememberMe: true,
+  };
+
+  it('cleans the email but not the password', () => {
+    const result = loginSchema.safeParse({
+      email: ' Ann@Example.com ',
+      password: ' Password1! ',
+      rememberMe: false,
+    });
+
+    // The password goes to Cognito exactly as it was typed. If we changed it, Ann could type
+    // something wrong and still get in, or type it right and be refused.
+    expect(result.data).toEqual({
+      email: 'ann@example.com',
+      password: ' Password1! ',
+      rememberMe: false,
+    });
+  });
+
+  it.each(['weak', 'x'.repeat(256)])(
+    'accepts a password that breaks the rules for a new one (%s)',
+    (password) => {
+      const result = loginSchema.safeParse({ ...VALID_LOGIN_BODY, password });
+
+      // Those rules can become stricter one day. Users with an older password must still get in.
+      expect(result.success).toBe(true);
+    },
+  );
+
+  it.each([
+    { field: 'email', value: 'ann', reason: 'is not an email' },
+    { field: 'email', value: undefined, reason: 'is missing' },
+    { field: 'password', value: '', reason: 'is empty' },
+    { field: 'password', value: 'x'.repeat(257), reason: 'is too long' },
+    { field: 'password', value: undefined, reason: 'is missing' },
+    // `"false"` is a text, and every text that is not empty counts as true in JavaScript. If we
+    // accepted it, a user who did not tick the box would stay logged in for 30 days.
+    { field: 'rememberMe', value: 'false', reason: 'is a text' },
+    { field: 'rememberMe', value: undefined, reason: 'is missing' },
+  ])('refuses a body whose $field $reason', ({ field, value }) => {
+    const result = loginSchema.safeParse({
+      ...VALID_LOGIN_BODY,
+      [field]: value,
+    });
+
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([[field]]);
+  });
+
+  it('asks for the password with our own text when it is empty', () => {
+    const result = loginSchema.safeParse({ ...VALID_LOGIN_BODY, password: '' });
+
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'required',
+    ]);
+  });
+});
+
 // The tests above only check that a value is refused. These check that the user reads the text for
 // the right rule. With two keys mixed up, someone whose password has no digit would be told to add
 // a symbol. In the schema the texts are only keys; `libs/http` tests how they become sentences.
@@ -215,6 +277,15 @@ describe('unknown fields', () => {
       name: 'resendCodeSchema',
       schema: resendCodeSchema,
       body: { email: 'ann@example.com' },
+    },
+    {
+      name: 'loginSchema',
+      schema: loginSchema,
+      body: {
+        email: 'ann@example.com',
+        password: 'Password1!',
+        rememberMe: true,
+      },
     },
   ])('are refused by $name', ({ schema, body }) => {
     const result = schema.safeParse({ ...body, role: 'admin' });

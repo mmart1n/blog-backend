@@ -58,7 +58,7 @@ const confirmationCodeSchema = z
   // A text, not a number: as a number, the code `012345` would become `12345`.
   .regex(/^\d{6}$/, validationText('confirmationCode.format'));
 
-// The bodies of the three requests. `strictObject` refuses fields that are not listed. Without it,
+// The bodies of the requests. `strictObject` refuses fields that are not listed. Without it,
 // someone could add `"role": "admin"` to their registration, and one careless line of ours later
 // could pass it on (mass assignment).
 //
@@ -92,3 +92,17 @@ export const resendCodeSchema = z.strictObject({
 });
 
 export type ResendCodeInput = z.output<typeof resendCodeSchema>;
+
+/** `POST /api/v1/auth/login` */
+export const loginSchema = z.strictObject({
+  email: emailSchema,
+  // Not `passwordSchema`: its rules are for choosing a new password. Here only Cognito decides
+  // whether the password is right. If we made the rules stricter one day, users with an older
+  // password could no longer log in. The limit of 256 only stops huge texts: no password is longer.
+  password: z.string().min(1, validationText('required')).max(256),
+  // The "remember me" checkbox. Required, so the Angular app always says what the user chose, and we
+  // never have to guess how long the session should live.
+  rememberMe: z.boolean(),
+});
+
+export type LoginInput = z.output<typeof loginSchema>;

@@ -56,6 +56,19 @@ function buildApp() {
     register: vi.fn(() => Promise.resolve()),
     confirm: vi.fn(() => Promise.resolve()),
     resendCode: vi.fn(() => Promise.resolve()),
+    login: vi.fn(() =>
+      Promise.resolve({
+        userId: 'user-1',
+        email: 'ann@example.com',
+        givenName: 'Ann',
+        familyName: 'Lee',
+        // `as const`, or TypeScript sees any `string` here, and a role is only `admin` or `user`.
+        role: 'user' as const,
+        accessToken: 'access-token-1',
+        refreshToken: 'refresh-token-1',
+      }),
+    ),
+    revokeToken: vi.fn(() => Promise.resolve()),
     shutdown: vi.fn(),
   };
   const app = express();
