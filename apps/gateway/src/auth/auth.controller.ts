@@ -1,4 +1,4 @@
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
 import { parseRequest } from '@blog/http';
 import type { Cognito } from './cognito.ts';
 import {
@@ -6,13 +6,19 @@ import {
   loginSchema,
   registerSchema,
   resendCodeSchema,
+  type CurrentUserOutput,
 } from './auth.schemas.ts';
-import type { AuthService } from './auth.service.ts';
+import { toUserInfo, type AuthService } from './auth.service.ts';
 import {
   clearSessionCookies,
   readSessionCookies,
   setSessionCookies,
 } from '../session/session-cookies.ts';
+import {
+  getActiveSession,
+  getRequiredSession,
+  type ActiveSession,
+} from '../session/require-session.ts';
 
 // All functions work the same way: check the request, let someone else do the work, answer.
 //
@@ -96,3 +102,50 @@ export const logout =
     // to be logged out, and is.
     res.status(204).end();
   };
+
+/** Sends the cookies of this session again, with the same values. */
+// With "remember me", the browser deletes the cookies after 30 days. Sending them again starts these
+// 30 days anew, like `enforceSession` does for the session in Redis.
+//
+// Only `user-info` and `heartbeat` do this, not every answer. Say a slow request is still running
+// while Ann logs out. Its answer arrives last, and would put the old cookies back into her browser.
+function renewSessionCookies(
+  res: Response,
+  { sessionId, session }: ActiveSession,
+): void {
+  setSessionCookies(
+    res,
+    { sessionId, csrfToken: session.csrfToken },
+    session.rememberMe,
+  );
+}
+
+/** `GET /api/v1/auth/user-info` */
+export const userInfo: RequestHandler = (req, res) => {
+  // No browser and no CDN may keep this answer. Otherwise, the next visitor could see Ann's name.
+  res.set('Cache-Control', 'no-store');
+
+  // Throws our 503 if Redis is down. `user: null` would be wrong then: it means "nobody is logged in",
+  // but Ann may still be.
+  const activeSession = getActiveSession(req);
+  if (activeSession) {
+    renewSessionCookies(res, activeSession);
+  }
+
+  // `json` accepts anything. With this type, TypeScript compares the answer with our schema.
+  const body: CurrentUserOutput = activeSession
+    ? toUserInfo(activeSession.session)
+    : { user: null };
+  // 200 also for an anonymous visitor. "Nobody" is a normal answer to "who am I?", not an error.
+  res.status(200).json(body);
+};
+
+/** `POST /api/v1/auth/heartbeat` */
+export const heartbeat: RequestHandler = (req, res) => {
+  // While someone reads a long post, the browser sends no requests, and the session could end. So
+  // Angular calls this once an hour, as long as the user is active.
+  //
+  // Only the cookies are left to do here: `enforceSession` has already extended the session.
+  renewSessionCookies(res, getRequiredSession(req));
+  res.status(204).end();
+};

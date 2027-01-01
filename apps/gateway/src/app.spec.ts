@@ -639,6 +639,35 @@ describe('gateway session check', () => {
     expect(login.status).toBe(200);
   });
 
+  it('serves user-info and heartbeat to a logged-in user', async () => {
+    const touch = vi.fn<SessionStore['touch']>().mockResolvedValue(true);
+    const app = buildApp({
+      sessionStore: {
+        ...fakeSessionStore,
+        find: () => Promise.resolve(ANNS_SESSION),
+        touch,
+      },
+    });
+    const heartbeat = () =>
+      request(app)
+        .post('/api/v1/auth/heartbeat')
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', BOTH_COOKIES);
+
+    const info = await request(app)
+      .get('/api/v1/auth/user-info')
+      .set('Cookie', BOTH_COOKIES);
+    const withHeader = await heartbeat().set('X-CSRF-Token', 'csrf-1');
+    const withoutHeader = await heartbeat();
+
+    expect(info.body.user.givenName).toBe('Ann');
+    expect(withHeader.status).toBe(204);
+    // This proves that both routes stand after `enforceSession`. Before it, nobody would ask for the
+    // header, and the session would never be extended.
+    expect(withoutHeader.status).toBe(403);
+    expect(touch).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses a forged write before it looks for the session', async () => {
     const { app, find } = buildAppWithFind();
 

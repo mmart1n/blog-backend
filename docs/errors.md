@@ -211,6 +211,26 @@ Nothing was changed, and the user stays logged in.
 
 For the FE: read the `__Host-csrf` cookie again before every write, and send its value in the header. Don't keep it in a variable: after a login in another tab, that value is too old. If the cookie is not there, leave the header out.
 
+## AUTH_REQUIRED
+
+**Status:** 401
+
+This endpoint needs a login, and the request came without one. Nothing was processed.
+
+The difference to `AUTH_SESSION_INVALIDATED`: there, the browser sent cookies of a login that has ended. Here, it sent none.
+
+`GET /api/v1/auth/user-info` never answers this. For a visitor who is not logged in, it answers `200` with `"user": null`.
+
+For the FE: show the login page, and bring the user back to where they were afterwards.
+
+## AUTH_ROLE_REQUIRED
+
+**Status:** 403
+
+The user is logged in, but their role may not do this. For example, only the admin can create posts. Nothing was changed, and the user stays logged in.
+
+For the FE: show "You are not allowed to do this". Don't send the user to the login page, because logging in again changes nothing. Normally, nobody sees this error, because the FE hides the buttons that a role may not use (`role` in the answer of login and `user-info`).
+
 ## AUTH_UNAVAILABLE
 
 **Status:** 503

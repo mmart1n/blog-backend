@@ -30,6 +30,8 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     AUTH_CREDENTIALS_INVALID: 'Wrong email or password, or email not confirmed',
     AUTH_SESSION_INVALIDATED: 'Your session has ended',
     CSRF_TOKEN_INVALID: 'Missing or wrong CSRF token',
+    AUTH_REQUIRED: 'Login required',
+    AUTH_ROLE_REQUIRED: 'You are not allowed to do this',
   },
   bg: {
     ROUTE_NOT_FOUND: 'Адресът не е намерен',
@@ -49,5 +51,7 @@ export const ERROR_TITLES: Record<Locale, Record<ErrorCode, string>> = {
     AUTH_CREDENTIALS_INVALID: 'Грешен имейл или парола, или непотвърден имейл',
     AUTH_SESSION_INVALIDATED: 'Сесията ви е приключила',
     CSRF_TOKEN_INVALID: 'Липсващ или грешен CSRF токен',
+    AUTH_REQUIRED: 'Необходимо е да влезете в профила си',
+    AUTH_ROLE_REQUIRED: 'Нямате права за това действие',
   },
 };

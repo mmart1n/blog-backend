@@ -69,6 +69,12 @@ export const errorCodeSchema = z.enum([
   // Nothing was changed, and the user stays logged in. Our own FE only gets this if it has a bug or
   // sent an old value.
   'CSRF_TOKEN_INVALID',
+  // 401: this endpoint needs a login, and the request came without one. Unlike
+  // `AUTH_SESSION_INVALIDATED`, there was no login that has ended. The FE shows the login page.
+  'AUTH_REQUIRED',
+  // 403: the user is logged in, but their role may not do this, for example a normal user who tries
+  // to create a post. Logging in again doesn't help.
+  'AUTH_ROLE_REQUIRED',
 ]);
 
 /**

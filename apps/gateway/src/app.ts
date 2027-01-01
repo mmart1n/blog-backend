@@ -23,6 +23,7 @@ import { loadSession } from './session/load-session.ts';
 import { userOrIpKey } from './rate-limit/user-or-ip-key.ts';
 import { createAuthService } from './auth/auth.service.ts';
 import { enforceSession } from './session/enforce-session.ts';
+import { sessionRoutes } from './auth/session.routes.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -271,6 +272,10 @@ export function createApp(options: AppOptions): Express {
       logger: options.logger,
     }),
   );
+
+  // `user-info` and `heartbeat`. The second router under this address: Express tries `authRoutes`
+  // above first, and comes here if no route there matches.
+  app.use('/api/v1/auth', sessionRoutes());
 
   // These two always come last, after every route:
   // 1. A request that reaches `notFoundHandler()` matched no route above, so it is a 404. Placed

@@ -127,3 +127,12 @@ export const userInfoSchema = z.object({
 });
 
 export type UserInfoOutput = z.output<typeof userInfoSchema>;
+
+/** The answer of `GET /api/v1/auth/user-info`: the same user as after a login, or `null`. */
+// A schema of its own, because a login always has a user. With `null` in the schema above, Angular
+// would have to check for it after every login too.
+export const currentUserSchema = z.object({
+  user: userInfoSchema.shape.user.nullable(),
+});
+
+export type CurrentUserOutput = z.output<typeof currentUserSchema>;
