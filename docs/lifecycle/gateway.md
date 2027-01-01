@@ -16,7 +16,7 @@ through, in order. Step 6.2 runs when the gateway is told to stop.
 | 0.1 | Node loads `instrumentation.ts` with `--import`, before `main.ts`: in `nx serve`, the Dockerfile's `CMD` and `.vscode/launch.json` | The SDK can only patch modules loaded after it starts, and every `import` of `main.ts` loads before its first line runs |
 | 0.2 | It reads the config (1). Without `OTEL_EXPORTER_OTLP_ENDPOINT`, nothing else in this step happens       | Tracing is optional: no SDK, nothing patched, OTel calls elsewhere do nothing                   |
 | 0.3 | Registers the ESM loader hook (`import-in-the-middle`)                                                  | Without it, `import express` is never patched: no Express spans, and no route name on the request span |
-| 0.4 | Starts the SDK with three instrumentations: HTTP (skips `/health/*`), Express, Redis (command names only, and only inside a request) | Probes would bury the real traces; Redis keys hold IP addresses and, from M5, session ids |
+| 0.4 | Starts the SDK with three instrumentations: HTTP (skips `/health/*`), Express, Redis (command names only, and only inside a request) | Probes would bury the real traces; Redis keys hold IP addresses, user ids and the hashes of session ids |
 | 0.5 | Finished spans wait in memory and go to `<endpoint>/v1/traces` (OTLP, protobuf) every 5 s; one send may take 2 s at most | A request never waits for Jaeger; the 2 s keeps the final send inside the shutdown deadline (6.2.3) |
 | 0.6 | Exports the SDK as `tracing`; `main.ts` imports it and closes it last in the shutdown (6.2.7)           | The spans of the last requests are sent before the process exits                                |
 
@@ -146,14 +146,17 @@ Middleware runs in the order it is registered. This is also the path every reque
 | 9.5.3 | Serializers log only method, URL, user agent and status, never headers                                              | An allowlist: a new secret header is never logged by accident                                           |
 | 9.6  | CORS: `origin` = `CORS_ALLOWED_ORIGINS` (empty by default), `credentials: true`, `allowedHeaders` `Content-Type`, `Accept-Language`, `X-CSRF-Token`; `exposedHeaders` `X-Request-Id`, `Retry-After`, `RateLimit`, `RateLimit-Policy` (each header in [9.6 in detail](#96-in-detail-cors-headers)) | Decides which other sites may **read** responses; it blocks nothing. Our own FE is same-origin and needs no CORS. Before 9.7 and 9.8, so an allowed site can read the 403 and the 429 too. Answers preflight `OPTIONS` itself, so 9.8 never counts them |
 | 9.7  | Origin check (CSRF): every method except the safe ones (GET, HEAD, OPTIONS; why in [9.7 in detail](#97-in-detail-safe-methods)) needs an `Origin` exactly equal to `PUBLIC_ORIGIN` or a CORS origin, otherwise `403 ORIGIN_NOT_ALLOWED`; a missing `Origin` is refused | Stops another site from making the user's browser send writes with our cookies, login CSRF included. Exact match: a "starts with" check would let in `https://localhost.evil.com` |
-| 9.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute per IP address (`req.ip` from 9.2), counted in Redis under `rl:default:<ip>` | Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
+| 9.7.1 | `loadSession`, only under `/api`: reads the two cookies, finds the session in Redis and writes the result to `req.sessionCheck`. It never refuses a request ([9.10.2 in detail](#9102-in-detail-session-check)) | 9.8 needs the user id. After 9.7, so a forged write never reaches Redis. The price: made-up cookies cost one lookup before 9.8 counts the request |
+| 9.8  | Default rate limit, only under `/api`: `RATE_LIMIT_DEFAULT_PER_MINUTE` (300) requests per minute, counted in Redis. With an `active` session (9.7.1) per user, under `rl:default:user:<user id>`; otherwise per IP address (`req.ip` from 9.2), under `rl:default:<ip>`. IPv6 addresses are counted per `/56` block | People who share an address, for example in an office, don't use up each other's limit. One home connection has a whole block of IPv6 addresses, and could take a new one for every request. Every gateway instance shares one count, so abuse is slowed whichever instance it hits. The probes `/health/live` and `/health/ready` are never limited: a 429 there could get a healthy container restarted |
 | 9.8.1 | Every `/api` response carries `RateLimit` and `RateLimit-Policy`; over the limit: `429 RATE_LIMITED` problem+json with `Retry-After` | The FE knows how much is left and when to retry |
 | 9.8.2 | Redis down: fail open, the request goes through, one `warn` line per request (`limiter: default`) | Reading posts keeps working during a Redis outage ([ADR 0006](../decisions/0006-security-policy.md)). Not `error`: the outage's one `error` line comes from the Redis client (4.3) |
 | 9.8.3 | After 9.7, before 9.9                                                                                                 | A forged write is refused without a trip to Redis; a request over the limit is refused before its body is read |
 | 9.8.4 | Once, when the limiter is created: its store loads its Lua script into Redis (`SCRIPT LOAD`). If Redis is down then, one `error` line per limiter, and the store loads the script on the first request once Redis is back (it also does after a Redis restart, `NOSCRIPT`) | Calling the script by its hash (`EVALSHA`) saves sending it with every request. The reload means no gateway restart is ever needed for it |
 | 9.9  | JSON body parser, 100 KB limit                                                                                        | One huge body cannot fill memory (413). After 9.7, so a forged request is refused before its body is read |
 | 9.10 | Health routes: `/health/live`, `/health/ready`, `/api/v1/health` (who calls them and why in [9.10 in detail](#910-in-detail-health-routes)) | Docker and Kubernetes need to know whether to restart the container or stop sending it traffic |
-| 9.10.1 | Auth routes under `/api/v1/auth`: `POST /register`, `/confirm`, `/resend-code`, `/login`, `/logout` (what each one does, step by step, in [9.10.1 in detail](#9101-in-detail-auth-routes)) | After 9.7, so another site can't send them, and after 9.9, because the limit per email reads the email from the parsed body |
+| 9.10.1 | Auth routes under `/api/v1/auth`: `POST /register`, `/confirm`, `/resend-code`, `/login`, `/logout` (what each one does, step by step, in [9.10.1 in detail](#9101-in-detail-auth-routes)) | After 9.7, so another site can't send them, and after 9.9, because the limit per email reads the email from the parsed body. Before 9.10.2, so they work with old cookies: otherwise nobody could log in again after their session has expired |
+| 9.10.2 | `enforceSession`, only under `/api/v1`: ends broken sessions, checks the CSRF header on writes, extends good sessions ([9.10.2 in detail](#9102-in-detail-session-check)) | Its place decides what is protected: every route after it is, without a list of routes |
+| 9.10.3 | Session routes under `/api/v1/auth`: `GET /user-info`, `POST /heartbeat` ([9.10.3 in detail](#9103-in-detail-session-routes)) | Their own router, because the one in 9.10.1 stands before the check |
 | 9.11 | `notFoundHandler`: anything that got this far is `404 ROUTE_NOT_FOUND`                                                |                                                                                                         |
 | 9.12 | `errorHandler`, last: every error becomes `application/problem+json` (RFC 9457)                                       | Every error response has the same shape, built in one place                                             |
 | 9.12.1 | Our `AppError`s are sent as they are. Body parser errors by `type`: bad JSON 400 `MALFORMED_JSON`, a too-large body 413, an unknown `Content-Encoding` or `charset` 415. A path value the router cannot decode (broken `%` escape) 400 `MALFORMED_URL`. Any other client error from the parser (4xx with `expose: true`: cut-off body, wrong `Content-Length`, corrupt gzip) keeps its 4xx as `BAD_REQUEST`. Anything else is a 500 without details | A client's bad request is never a 500. An unknown error's message can leak SQL, paths or host names |
@@ -327,6 +330,53 @@ What happens in steps 4 to 6 (`auth/auth.service.ts`, [ADR 0028](../decisions/00
 | 2    | Deletes the session in Redis. No such session: continues with step 4 | Redis down: `503 AUTH_UNAVAILABLE`, and the cookies stay  |
 | 3    | Cancels the refresh token at Cognito, through the time limit and the breaker (4.4.1), then logs `User logged out` with the user id | One `warn` line; the logout goes on |
 | 4    | Clears both cookies and answers 204                                  | Can't fail                                                |
+
+### 9.10.2 in detail: session check
+
+Two middlewares, with the rate limit between them ([ADR 0029](../decisions/0029-session-check.md)).
+
+**`loadSession`** (9.7.1, `session/load-session.ts`) decides which of four cases it is. The first row
+that fits wins:
+
+| Step | The request has                                                      | `req.sessionCheck`                                        |
+| ---- | -------------------------------------------------------------------- | --------------------------------------------------------- |
+| 1    | Neither cookie                                                       | `anonymous`                                               |
+| 2    | Only one of the two; Redis is not asked                              | `broken`                                                  |
+| 3    | Both, but Redis is down                                              | `unknown`                                                 |
+| 4    | Both, but there is no such session, or `__Host-csrf` is not the value stored in it | `broken`                                    |
+| 5    | Both, and they fit                                                   | `active`, with the session                                |
+
+**`enforceSession`** (9.10.2, `session/enforce-session.ts`) acts on it. A read is a GET, HEAD or
+OPTIONS (9.7), everything else is a write:
+
+| Case        | What happens                                                                                     | Cookies |
+| ----------- | ------------------------------------------------------------------------------------------------ | ------- |
+| `anonymous` | The request goes on                                                                              |         |
+| `broken`    | With a session id: the session ends as in steps 2 and 3 of the [logout](#logout). Then `401 AUTH_SESSION_INVALIDATED`, also for a read | cleared |
+| `active`, a write with a missing or wrong `X-CSRF-Token` | `403 CSRF_TOKEN_INVALID`; the session is not extended | stay    |
+| `active`, everything else | The session's idle time starts again (`EXPIRE`), and the request goes on           | stay    |
+| `active`, but the session has ended since 9.7.1 | `401 AUTH_SESSION_INVALIDATED`                               | cleared |
+| `unknown`, or Redis goes down during one of the steps above | A read goes on, with one `warn` line; a write gets `503 AUTH_UNAVAILABLE` | stay |
+
+After this, a route says whether it needs a login (`session/require-session.ts`). It reads only
+`req.sessionCheck` and doesn't ask Redis again:
+
+| On the route           | `active`                                        | `anonymous`         | `unknown`              |
+| ---------------------- | ----------------------------------------------- | ------------------- | ---------------------- |
+| nothing                | goes on                                         | goes on             | goes on (reads only)   |
+| `requireSession`       | goes on                                         | `401 AUTH_REQUIRED` | `503 AUTH_UNAVAILABLE` |
+| `requireRole('admin')` | goes on, or `403 AUTH_ROLE_REQUIRED` for another role; no route uses it yet | `401 AUTH_REQUIRED` | `503 AUTH_UNAVAILABLE` |
+
+### 9.10.3 in detail: session routes
+
+Both only have the default limit (9.8). They are the only routes that send the two cookies again, with
+the same values. With "remember me", this starts their 30 days again. If every answer did it, a slow
+one could arrive after a logout and bring the old cookies back.
+
+| Route             | Needs a login | Answer                                                                          |
+| ----------------- | ------------- | ------------------------------------------------------------------------------- |
+| `GET /user-info`  | no            | 200 with the user, or `{ "user": null }` for an anonymous visitor, always with `Cache-Control: no-store`; Redis down: `503 AUTH_UNAVAILABLE` |
+| `POST /heartbeat` | yes, and the CSRF header, like every write | 204, no body. The session itself was already extended in 9.10.2 |
 
 ### 9.12.3 in detail: `negotiateLocale`
 

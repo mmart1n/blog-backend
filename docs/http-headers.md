@@ -36,7 +36,7 @@ The headers this project uses, plus the ones every backend developer should know
 
 | Header | Direction | What it does | Possible values | Status |
 |---|---|---|---|---|
-| `Cache-Control` | mostly response | Who may cache the response, and for how long. | `no-store` (never keep it, for private data), `no-cache` (keep it, but ask the server before each use), `private` (browser only), `public` (CDN too), `max-age=60` (seconds), `s-maxage=300` (seconds, shared caches only), `stale-while-revalidate=30`, `immutable` | M7 |
+| `Cache-Control` | mostly response | Who may cache the response, and for how long. | `no-store` (never keep it, for private data), `no-cache` (keep it, but ask the server before each use), `private` (browser only), `public` (CDN too), `max-age=60` (seconds), `s-maxage=300` (seconds, shared caches only), `stale-while-revalidate=30`, `immutable` | Used (`no-store` on `user-info`), more in M7 |
 | `ETag` | response | A fingerprint of the body. Express adds it by itself. | `"abc123"` (strong: identical bytes), `W/"abc123"` (weak: same meaning) | Used, tuned in M7 |
 | `If-None-Match` | request | "I already have this version." If it still matches, the server answers `304 Not Modified` with no body. | an `ETag` value, or `*` | Used (Express handles it) |
 | `Last-Modified` / `If-Modified-Since` | response / request | The same idea with a date instead of a fingerprint. Less precise (whole seconds). | `Mon, 21 Dec 2026 11:12:37 GMT` | Know |
@@ -81,7 +81,7 @@ An **origin** is scheme + host + port: `https://localhost`. No path and no trail
 | `Access-Control-Allow-Credentials` | response | The site may send cookies and read the answer. | `true` (the only value) | Used |
 | `Access-Control-Allow-Methods` | response (preflight) | The methods the site may use. | `GET,HEAD,PUT,PATCH,POST,DELETE` | Used |
 | `Access-Control-Allow-Headers` | response (preflight) | The request headers the site may send. | `Content-Type,Accept-Language,X-CSRF-Token` | Used |
-| `Access-Control-Expose-Headers` | response | The extra response headers the site's code may read. | `X-Request-Id` | Used |
+| `Access-Control-Expose-Headers` | response | The extra response headers the site's code may read. | `X-Request-Id, Retry-After, RateLimit, RateLimit-Policy` | Used |
 | `Access-Control-Max-Age` | response (preflight) | How long the browser remembers the preflight answer. | seconds: `600` | Know |
 | `Sec-Fetch-Site` | request | How the calling page relates to us. Written by the browser. We check only `Origin` ([ADR 0015](decisions/0015-edge-security-defaults.md)). | `same-origin`, `same-site`, `cross-site`, `none` (the user typed the URL) | Know |
 | `Referer` | request | The page the request came from (misspelled in the original standard, and kept that way). | a URL, or only its origin | Know |
@@ -92,9 +92,9 @@ CORS decides who may **read** an answer. It does not protect against writes: tha
 
 | Header | Direction | What it does | Possible values | Status |
 |---|---|---|---|---|
-| `Set-Cookie` | response | Stores a cookie in the browser. One header per cookie. | `name=value` plus attributes (below) | M5 |
-| `Cookie` | request | The browser sends the stored cookies back by itself. That automatic part is what makes CSRF possible. | `__Host-sid=...; __Host-csrf=...` | M5 |
-| `X-CSRF-Token` | request | Our own header: the value of the `__Host-csrf` cookie, copied by the FE on every write. Another site cannot read the cookie, so it cannot send this. | the cookie's value | M5 (already allowed in CORS) |
+| `Set-Cookie` | response | Stores a cookie in the browser. One header per cookie. | `name=value` plus attributes (below) | Used |
+| `Cookie` | request | The browser sends the stored cookies back by itself. That automatic part is what makes CSRF possible. | `__Host-sid=...; __Host-csrf=...` | Used |
+| `X-CSRF-Token` | request | Our own header: the value of the `__Host-csrf` cookie, copied by the FE on every write. Another site cannot read the cookie, so it cannot send this. Missing or wrong while logged in: `403 CSRF_TOKEN_INVALID`. Not checked on login, logout and the other auth routes that must work with old cookies ([ADR 0029](decisions/0029-session-check.md)). | the cookie's value | Used |
 | `Authorization` | request | Credentials for the request. The FE never sends it, because tokens stay on the server; Swagger's Authorize button does. | `Bearer <token>`, `Basic <base64 of user:password>` (encoded, not encrypted) | M7 (Swagger) |
 | `WWW-Authenticate` | response | Sent with `401`: how to log in. | `Bearer`, `Basic realm="..."` | Know |
 
