@@ -42,12 +42,21 @@ Each milestone is split into small PRs. Infra is added to compose only when its 
 | M8 | Cover image: presigned POST, image Lambda (magic bytes, pixel limit, metadata strip, WebP variants), CDN |
 | M9 | Comments in `blog`: Postgres, cursor pagination, author edit and delete, admin delete, moderation, author names from `users` over gRPC with fallback, events |
 | M10 | Outbox, `worker` service, search indexing, OpenSearch |
-| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs. Decide the BE i18n library here, in an ADR (likely i18next with key extraction): emails are the first free text to translate. Error titles stay a typed table keyed by code (#77) |
+| M11 | Email in `worker` (Mailpit locally, SES in prod), EN/BG templates, account deletion flow, scheduled jobs. Admin dashboard (see below). Decide the BE i18n library here, in an ADR (likely i18next with key extraction): emails are the first free text to translate. Error titles stay a typed table keyed by code (#77) |
 | M12 | Translation in `blog`: DynamoDB cache, access rules and limits, output sanitization. Feature flags (see below) |
 | M13 | WebSocket notifications |
 | M14 | Hardening: decide hosting first, authorization test matrix, DLQs, idempotency, OWASP ZAP baseline in CI, `SECURITY.md`, k6 load test, metrics. CAPTCHA on register, login, forgot password and new comments (provider in open items) |
 | M15 | Kubernetes packaging, validated on `kind`. Memory: every container gets a limit, sized from the M14 load tests, and Node starts with `--max-old-space-size-percentage=75`, so a leak ends in a readable "heap out of memory" error (exit 134) before Linux kills the container silently (exit 137). The other 25% is for buffers and Node itself, which the flag does not count. Check that the percentage follows the container's limit, not the machine's memory |
 | M16 | Deploy to AWS and Terraform contract (deferred) |
+
+## Admin dashboard (M11)
+Statistics about the blog for the admin, to show SQL aggregation and caching.
+- Numbers: comments per day and the most discussed posts (from `blog`), new users per day (from `users`).
+- One endpoint for the admin only, for example `GET /api/v1/admin/stats?days=30`. The gateway asks both services over gRPC, because no service reads another's database, and each service checks the role again.
+- The services count with SQL (`GROUP BY` per day) on indexed columns, and the result is cached in Redis for a short time. A table with ready daily numbers, filled by the `worker`, comes only if measurements show that the queries are too slow.
+- The API returns numbers only. The FE draws the charts.
+- Not part of this: technical metrics about the servers, such as request times and error rates (M14).
+- Open until M11: which time zone a "day" uses, how days without data are returned, and whether deleted comments count.
 
 ## Feature flags (M12)
 Runtime switches the admin can flip without a redeploy, to show the kill-switch pattern.

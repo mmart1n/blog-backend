@@ -11,6 +11,7 @@ The goal is to show each production technology once, with the bare minimum of fe
 - Users can change or reset their password, log out everywhere and delete their account (their comments stay, shown as "Deleted user").
 - Search over posts. Live comment notifications over WebSockets. Scheduled jobs purge unconfirmed accounts and old outbox rows.
 - Posts and comments can be translated on demand into any language, cached in the DB. UI languages: EN and BG.
+- The admin sees a dashboard with statistics: comments per day, new users per day and the most discussed posts (`docs/plan.md`).
 - The admin can flip runtime feature flags (`translations.create`, `comments.write`) without a redeploy (`docs/plan.md`).
 
 ## Stack
@@ -121,7 +122,7 @@ The full policy, with rate limits and the milestone for each rule, is ADR 0006. 
 - Prod-like mode, every service from its image: `npm run stack` (stop with `npm run infra:down`). It points the proxy at the gateway container; before `npx nx serve` afterwards, run `npm run infra:up` to point it back at your machine. Otherwise `https://localhost` still reaches the container's old code, or answers 502 once that container is stopped (`npm run dev` runs `infra:up` itself)
 
 ## Milestones
-M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.
+M0 repo hygiene and rulesets, M1 skeleton and Floci spike, M2 CI, M3 compose + HTTPS + one-command start, M4 shared foundations, M5 auth, M6 users and gRPC, M7 posts, M8 cover image + CDN, M9 comments, M10 outbox + worker + search, M11 email + account deletion + scheduled jobs + admin dashboard, M12 translation, M13 WebSockets, M14 hardening (decide hosting first), M15 Kubernetes on `kind`, M16 deploy (deferred). Details in `docs/plan.md`. Add infra to compose only when its milestone needs it.
 
 ## How Claude should work here
 - Plan first for anything beyond one file. Wait for approval on structural changes.
