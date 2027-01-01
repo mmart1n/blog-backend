@@ -19,6 +19,11 @@ import { createRateLimiter } from './rate-limit/rate-limiter.ts';
 import { authRoutes } from './auth/auth.routes.ts';
 import type { Cognito } from './auth/cognito.ts';
 import type { SessionStore } from './session/session-store.ts';
+import { loadSession } from './session/load-session.ts';
+import { userOrIpKey } from './rate-limit/user-or-ip-key.ts';
+import { createAuthService } from './auth/auth.service.ts';
+import { enforceSession } from './session/enforce-session.ts';
+import { sessionRoutes } from './auth/session.routes.ts';
 
 /**
  * The largest JSON body the API accepts. The parser stops reading at this size and answers
@@ -61,7 +66,10 @@ export interface AppOptions {
    * step, and every new limiter would need a new option.
    */
   rateLimitStore: (name: string) => Store;
-  /** Requests per minute per IP address under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`). */
+  /**
+   * Requests per minute under `/api` (`RATE_LIMIT_DEFAULT_PER_MINUTE`), per logged-in user or, for
+   * everyone else, per IP address.
+   */
   rateLimitDefaultPerMinute: number;
   /**
    * The calls to Cognito that the `/api/v1/auth` routes need. `main.ts` passes the real one; tests
@@ -101,6 +109,14 @@ export interface AppOptions {
 
 export function createApp(options: AppOptions): Express {
   const app = express();
+
+  // Created once, when the app starts, and used by every request. Both the logout route and the session
+  // check need it, so a session always ends in the same way.
+  const authService = createAuthService({
+    cognito: options.cognito,
+    sessionStore: options.sessionStore,
+    logger: options.logger,
+  });
 
   // Behind nginx, every connection comes from nginx, and the real client is in `X-Forwarded-For`,
   // a list that each proxy appends to. A number tells Express how many entries, counted from the
@@ -175,9 +191,21 @@ export function createApp(options: AppOptions): Express {
   // memory parsing its body.
   app.use(requireAllowedOrigin(options.allowedOrigins));
 
-  // The default rate limit (ADR 0006): every request under `/api` counts, per IP address, against
-  // `RATE_LIMIT_DEFAULT_PER_MINUTE`. Over it: 429 with `Retry-After`. Redis down: fail open, the
-  // request goes through with a `warn` line, because reading posts must keep working.
+  // Finds out who sends the request, and only writes the result to `req.sessionCheck`. It refuses
+  // nothing.
+  // - After the Origin check: a forged write is refused without a trip to Redis.
+  // - Before the default limit: the limiter reads the user id from `req.sessionCheck`. The other way
+  //   round, there would be no error, but every logged-in user would be counted by IP address.
+  // - Only `/api`: the probes must not need Redis.
+  //
+  // The price of this order: a request with two made-up cookies costs one lookup in Redis before the
+  // limiter counts it.
+  app.use('/api', loadSession(options.sessionStore));
+
+  // The default rate limit (ADR 0006): every request under `/api` counts against
+  // `RATE_LIMIT_DEFAULT_PER_MINUTE`, per user if someone is logged in, otherwise per IP address.
+  // Over it: 429 with `Retry-After`. Redis down: fail open, the request goes through with a `warn`
+  // line, because reading posts must keep working.
   //
   // Only `/api`. `app.use` matches by prefix, so `/api` covers `/api/v1/...` too (a `/api/*`
   // pattern is not even valid in Express 5). The probes `/health/live` and `/health/ready` stay
@@ -203,6 +231,7 @@ export function createApp(options: AppOptions): Express {
       },
       store: options.rateLimitStore('default'),
       logger: options.logger,
+      countBy: userOrIpKey,
     }),
   );
 
@@ -224,9 +253,29 @@ export function createApp(options: AppOptions): Express {
       cognito: options.cognito,
       rateLimitStore: options.rateLimitStore,
       logger: options.logger,
-      sessionStore: options.sessionStore,
+      authService,
     }),
   );
+
+  // Acts on what `loadSession` has found: ends broken sessions, checks the CSRF header on writes and
+  // extends good sessions.
+  //
+  // The place decides which routes are protected:
+  // - The routes above are not. Register, login and logout must work with old cookies. Otherwise, Ann
+  //   could not log in again after her session has expired: she would get a 401 for her old cookies.
+  // - Every route below is. So put new routes here, and nobody has to remember the check.
+  app.use(
+    '/api/v1',
+    enforceSession({
+      authService,
+      sessionStore: options.sessionStore,
+      logger: options.logger,
+    }),
+  );
+
+  // `user-info` and `heartbeat`. The second router under this address: Express tries `authRoutes`
+  // above first, and comes here if no route there matches.
+  app.use('/api/v1/auth', sessionRoutes());
 
   // These two always come last, after every route:
   // 1. A request that reaches `notFoundHandler()` matched no route above, so it is a 404. Placed

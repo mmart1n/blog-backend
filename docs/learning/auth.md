@@ -486,6 +486,24 @@ is one more layer, in case one of those fails.)
 **CORS is not a CSRF defence.** CORS decides who may *read* an answer. The hidden form above needs
 no permission from CORS to *send* its request.
 
+**Can another site send a `GET` with Ann's cookies?** Yes, but only in one way. With `SameSite=Lax`,
+the browser decides like this:
+
+| What `evil.example` does | Are Ann's cookies sent? |
+|---|---|
+| A link to us that Ann clicks, or a redirect to our address | yes, or she would look logged out after every link in an email |
+| `fetch('https://blog.example/api/...')` from its page | no |
+| `<img src="https://blog.example/api/...">`, or an iframe | no |
+| A hidden form with `POST` | no |
+
+After the click, the browser leaves `evil.example` and shows our page to Ann, so the attacker doesn't
+see the answer. And a read changes no data, so there is nothing to gain. A route such as
+`GET /posts/5/delete` would break this: one click on a link by the admin, and the post is gone. The
+`Origin` check and the CSRF token would not help, because both skip reads.
+
+Our `GET` does have one small effect: it extends the session (`touch`). An attacker gains nothing from
+that, because Ann just stays logged in a little longer.
+
 ### Login CSRF: logged in as the attacker
 
 `evil.example` submits **our login form with Bob's email and password**. Ann is now logged in as Bob

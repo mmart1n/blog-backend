@@ -230,6 +230,10 @@
         flex-wrap: wrap;
         gap: 0.5rem;
       }
+      /* A second row of buttons, with the same space above it as between the buttons. */
+      .buttons + .buttons {
+        margin-top: 0.5rem;
+      }
       button {
         height: 2.5rem;
         padding: 0 1.5rem;
@@ -356,30 +360,17 @@
         box-shadow: none;
       }
 
-      /* The short message at the bottom of the window, for example "Request copied". */
-      #snackbar {
-        position: fixed;
-        bottom: 1.5rem;
-        left: 50%;
-        padding: 0.75rem 1.5rem;
-        border-radius: 1.5rem;
-        /* Transparent: only 35% color. The blur keeps the message readable when there is text behind
-           it. */
-        background: color-mix(in srgb, var(--success) 55%, transparent);
-        backdrop-filter: blur(7px);
-        color: var(--on-tonal);
-        font-weight: 500;
-        box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
-        opacity: 0;
-        transform: translate(-50%, 1rem);
-        transition: 0.2s;
-        /* While it is invisible, it must not catch clicks. */
-        pointer-events: none;
+      /* Every copy button holds three drawings: copy, tick and cross. Only the one that fits the
+         button's `data-state` is visible. */
+      button.copy g {
+        display: none;
       }
-      #snackbar.visible {
-        opacity: 1;
-        transform: translate(-50%, 0);
+      button.copy[data-state='ready'] .ready,
+      button.copy[data-state='copied'] .copied,
+      button.copy[data-state='failed'] .failed {
+        display: inline;
       }
+
       .call-title {
         display: flex;
         flex-wrap: wrap;
@@ -460,8 +451,14 @@
             <button type="button" id="logout">Log out</button>
             <button type="button" id="offlineLogout">Log out offline</button>
           </div>
+          <div class="buttons">
+            <button type="button" id="userInfo">User info</button>
+            <button type="button" id="heartbeat">Heartbeat</button>
+          </div>
           <p>
             "Log out offline" only deletes the csrf cookie and sends nothing.
+            Click "User info" after it: the first answer is a 401 that ends the
+            session, the second one is a 200 without a user.
           </p>
         </form>
 
@@ -528,9 +525,6 @@
       </div>
     </main>
 
-    <!-- `role="status"`: a screen reader reads the message out when it changes. -->
-    <div id="snackbar" role="status"></div>
-
     <!-- Not shown itself. The script puts a copy of it into every copy button. -->
     <template id="copyIcon">
       <svg
@@ -540,11 +534,16 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        stroke-linecap="round"
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <rect x="9" y="9" width="12" height="12" rx="2" />
-        <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+        <g class="ready">
+          <rect x="9" y="9" width="12" height="12" rx="2" />
+          <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+        </g>
+        <g class="copied"><path d="M4 12.5l5.5 5.5L20 6.5" /></g>
+        <g class="failed"><path d="M6 6l12 12M18 6L6 18" /></g>
       </svg>
     </template>
 
@@ -561,36 +560,41 @@
         return element;
       }
 
-      let snackbarTimer;
-
-      function showSnackbar(message) {
-        const snackbar = byId('snackbar');
-        snackbar.textContent = message;
-        snackbar.classList.add('visible');
-
-        // Stop the timer of the message before. Otherwise, after two quick clicks, it would hide the
-        // second message too early.
-        clearTimeout(snackbarTimer);
-        snackbarTimer = setTimeout(() => {
-          snackbar.classList.remove('visible');
-        }, 2000);
-      }
-
+      /** A button that copies the text. After a click its icon is a tick for 1 second. */
       function createCopyButton(text, label) {
         const button = createElement('button', 'copy');
         button.append(byId('copyIcon').content.cloneNode(true));
-        button.title = 'Copy';
-        // The button has only an icon, so a screen reader needs a name for it.
-        button.setAttribute('aria-label', `Copy ${label}`);
+
+        function setState(state, title, name) {
+          // The CSS shows the icon that belongs to this state.
+          button.dataset.state = state;
+          button.title = title;
+          // The button has only an icon, so a screen reader needs a name for it.
+          button.setAttribute('aria-label', name);
+        }
+
+        function showReady() {
+          setState('ready', 'Copy', `Copy ${label}`);
+        }
+
+        let timer;
         button.addEventListener('click', async () => {
           try {
             await navigator.clipboard.writeText(text);
-            showSnackbar(`${label} copied`);
+            setState('copied', 'Copied', `${label} copied`);
           } catch {
             // The browser can refuse it, for example when the user has blocked the clipboard.
-            showSnackbar('The browser did not allow copying');
+            const message = 'The browser did not allow copying';
+            setState('failed', message, message);
           }
+
+          // Stop the timer of the click before. Otherwise, after two quick clicks, it would take the
+          // second tick away too early.
+          clearTimeout(timer);
+          timer = setTimeout(showReady, 1000);
         });
+
+        showReady();
         return button;
       }
 
@@ -662,10 +666,28 @@
         );
       }
 
-      /** Sends one POST, shows the request and the answer, and returns whether it succeeded. */
-      async function post(path, body) {
+      /** The header that proves a write comes from our own page. Empty without the csrf cookie. */
+      function createCsrfHeader() {
+        // Read again for every request, never kept in a variable: a login in another tab gives the
+        // cookie a new value, and the old one would then be answered with 403 CSRF_TOKEN_INVALID.
+        const prefix = '__Host-csrf=';
+        const cookie = document.cookie
+          .split('; ')
+          .find((text) => text.startsWith(prefix));
+
+        // Without the cookie, the header is left out. Otherwise `fetch` would send the text
+        // "undefined" as its value.
+        return cookie ? { 'X-CSRF-Token': cookie.slice(prefix.length) } : {};
+      }
+
+      function post(path, body) {
+        return send('POST', path, { body });
+      }
+
+      /** Sends one request, shows it and the answer, and returns whether it succeeded. */
+      async function send(method, path, { body, headers } = {}) {
         let succeeded = false;
-        const title = `POST ${path}`;
+        const title = `${method} ${path}`;
         // The password is not shown and not copied, so a screenshot or a pasted request doesn't give
         // it away.
         const shownBody =
@@ -679,10 +701,11 @@
 
         try {
           // The path has no host, so the request goes to the page's own origin. The browser then
-          // sends and stores the cookies by itself, and adds the `Origin` header.
+          // sends and stores the cookies by itself, and adds the `Origin` header to every POST.
           const response = await fetch(`/api/v1/auth/${path}`, {
-            method: 'POST',
+            method,
             headers: {
+              ...headers,
               // Without it, the browser sends the languages from its own settings.
               'Accept-Language': document.querySelector(
                 'input[name="language"]:checked',
@@ -785,11 +808,21 @@
       });
 
       byId('offlineLogout').addEventListener('click', () => {
-        // What is left after a logout without a network: `__Host-sid` alone. From M5 PR 7 on, the
-        // next request must end the session and answer 401 AUTH_SESSION_INVALIDATED.
+        // What is left after a logout without a network: `__Host-sid` alone. The next request that
+        // checks the session, for example "User info", ends it and gets a 401
+        // AUTH_SESSION_INVALIDATED.
         deleteCsrfCookie();
         showCall({ title: 'Deleted __Host-csrf', status: 'Nothing sent' });
       });
+
+      byId('userInfo').addEventListener('click', () =>
+        // A GET changes nothing, so it needs no csrf header.
+        send('GET', 'user-info'),
+      );
+
+      byId('heartbeat').addEventListener('click', () =>
+        send('POST', 'heartbeat', { headers: createCsrfHeader() }),
+      );
 
       byId('clearCalls').addEventListener('click', () => {
         // Without arguments, it replaces all cards with nothing.

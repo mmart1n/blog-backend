@@ -86,6 +86,20 @@ export class ForbiddenError extends AppError {
 }
 
 /**
+ * 401: we don't know who you are, so log in first. The name is historical: "unauthorized" sounds
+ * like "not allowed", but that is 403. After a login, the same request can work.
+ *
+ * The code says why, for example `AUTH_SESSION_INVALIDATED`: there was a login, but it has ended.
+ *
+ *   throw new UnauthorizedError(ErrorCode.AUTH_SESSION_INVALIDATED);
+ */
+export class UnauthorizedError extends AppError {
+  constructor(code: ErrorCode, detail?: string) {
+    super({ status: 401, code, detail });
+  }
+}
+
+/**
  * The request broke its schema: thrown by `parseRequest`, answered as 400 `VALIDATION_FAILED`.
  * It carries one issue per wrong field, which the error middleware sends as the problem's
  * `errors` list, so the client learns which fields are wrong and why, all in one answer.

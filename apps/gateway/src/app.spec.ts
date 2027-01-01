@@ -10,6 +10,7 @@ import {
 } from '@blog/observability/testing';
 import { createApp, type AppOptions } from './app.ts';
 import type { Cognito } from './auth/cognito.ts';
+import type { Session } from './session/session.schema.ts';
 import type { SessionStore } from './session/session-store.ts';
 
 // These tests check routes, not logging, so the logger writes nothing.
@@ -52,6 +53,20 @@ const fakeSessionStore: SessionStore = {
   touch: () => Promise.resolve(false),
   delete: () => Promise.resolve(undefined),
   deleteAllForUser: () => Promise.resolve(),
+};
+
+// For the tests where someone is logged in.
+const ANNS_SESSION: Session = {
+  userId: 'user-1',
+  email: 'ann@example.com',
+  givenName: 'Ann',
+  familyName: 'Lee',
+  role: 'user',
+  csrfToken: 'csrf-1',
+  accessToken: 'access-token-1',
+  refreshToken: 'refresh-token-1',
+  rememberMe: true,
+  createdAt: 1_800_000_000_000,
 };
 
 const buildApp = (options: Partial<AppOptions> = {}) =>
@@ -547,5 +562,121 @@ describe('gateway rate limiting', () => {
     buildApp({ rateLimitStore: storeFactory });
 
     expect(storeFactory).toHaveBeenCalledWith('default');
+  });
+
+  it('gives two users behind one IP address a limit each', async () => {
+    // All requests in this test come from the same address. The session id is the user's name here.
+    const app = buildApp({
+      rateLimitDefaultPerMinute: 1,
+      sessionStore: {
+        ...fakeSessionStore,
+        find: (sessionId) =>
+          Promise.resolve({ ...ANNS_SESSION, userId: sessionId }),
+      },
+    });
+    const getAs = (user: string) =>
+      request(app)
+        .get('/api/v1/health')
+        .set('Cookie', `__Host-sid=${user}; __Host-csrf=csrf-1`);
+
+    const annFirst = await getAs('ann');
+    const annSecond = await getAs('ann');
+    const bobFirst = await getAs('bob');
+
+    // This also proves the order in `app.ts`. If the session were loaded after the limiter, all three
+    // would be counted by IP address, and Bob would get a 429 because of Ann.
+    expect(annFirst.status).toBe(200);
+    expect(annSecond.status).toBe(429);
+    expect(bobFirst.status).toBe(200);
+  });
+});
+
+// What the check decides is tested in `session/load-session.spec.ts` and
+// `session/enforce-session.spec.ts`. These prove where its two halves run.
+describe('gateway session check', () => {
+  const BOTH_COOKIES = '__Host-sid=session-id-1; __Host-csrf=csrf-1';
+
+  function buildAppWithFind() {
+    const find = vi.fn(fakeSessionStore.find);
+    const app = buildApp({ sessionStore: { ...fakeSessionStore, find } });
+    return { app, find };
+  }
+
+  it('looks for the session of an API request', async () => {
+    const { app, find } = buildAppWithFind();
+
+    await request(app).get('/api/v1/health').set('Cookie', BOTH_COOKIES);
+
+    expect(find).toHaveBeenCalledExactlyOnceWith('session-id-1');
+  });
+
+  it('never looks for a session on the probes', async () => {
+    const { app, find } = buildAppWithFind();
+
+    await request(app).get('/health/live').set('Cookie', BOTH_COOKIES);
+    await request(app).get('/health/ready').set('Cookie', BOTH_COOKIES);
+
+    // The probes must work without Redis, or an outage could get healthy containers restarted.
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('ends a broken session, but not on the auth routes', async () => {
+    const { app } = buildAppWithFind();
+
+    // There is no route here, so a 404 would mean that the check never ran.
+    const other = await request(app)
+      .get('/api/v1/anything')
+      .set('Cookie', BOTH_COOKIES);
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', BOTH_COOKIES)
+      .send({ email: 'ann@example.com', password: 'x', rememberMe: false });
+
+    expect(other.status).toBe(401);
+    expect(other.body.code).toBe('AUTH_SESSION_INVALIDATED');
+    // Otherwise, nobody could log in again after their session has expired.
+    expect(login.status).toBe(200);
+  });
+
+  it('serves user-info and heartbeat to a logged-in user', async () => {
+    const touch = vi.fn<SessionStore['touch']>().mockResolvedValue(true);
+    const app = buildApp({
+      sessionStore: {
+        ...fakeSessionStore,
+        find: () => Promise.resolve(ANNS_SESSION),
+        touch,
+      },
+    });
+    const heartbeat = () =>
+      request(app)
+        .post('/api/v1/auth/heartbeat')
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', BOTH_COOKIES);
+
+    const info = await request(app)
+      .get('/api/v1/auth/user-info')
+      .set('Cookie', BOTH_COOKIES);
+    const withHeader = await heartbeat().set('X-CSRF-Token', 'csrf-1');
+    const withoutHeader = await heartbeat();
+
+    expect(info.body.user.givenName).toBe('Ann');
+    expect(withHeader.status).toBe(204);
+    // This proves that both routes stand after `enforceSession`. Before it, nobody would ask for the
+    // header, and the session would never be extended.
+    expect(withoutHeader.status).toBe(403);
+    expect(touch).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a forged write before it looks for the session', async () => {
+    const { app, find } = buildAppWithFind();
+
+    const res = await request(app)
+      .post('/api/v1/anything')
+      .set('Origin', 'https://evil.com')
+      .set('Cookie', BOTH_COOKIES);
+
+    expect(res.status).toBe(403);
+    expect(find).not.toHaveBeenCalled();
   });
 });

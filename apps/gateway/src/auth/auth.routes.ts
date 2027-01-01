@@ -4,8 +4,7 @@ import type { Logger } from '@blog/observability';
 import { createAuthLimiters } from '../rate-limit/auth-limits.ts';
 import * as authController from './auth.controller.ts';
 import type { Cognito } from './cognito.ts';
-import type { SessionStore } from '../session/session-store.ts';
-import { createAuthService } from './auth.service.ts';
+import type { AuthService } from './auth.service.ts';
 
 /** The account routes. `app.ts` puts them under `/api/v1/auth`. */
 // Nobody has to be logged in for these, so anyone on the internet can call them. That is why all of
@@ -15,19 +14,16 @@ export const authRoutes = ({
   cognito,
   rateLimitStore,
   logger,
-  sessionStore,
+  authService,
 }: {
   cognito: Cognito;
   /** Makes the store for one limiter, given its name. The same function `createApp` receives. */
   rateLimitStore: (name: string) => Store;
   logger: Logger;
-  /** The sessions in Redis. Login creates one, logout deletes it. */
-  sessionStore: SessionStore;
+  /** Login and logout. Passed in, because the session check in `app.ts` uses the same logout. */
+  authService: AuthService;
 }): Router => {
   const router = Router();
-
-  // Created once, when the app starts, and used by every request.
-  const authService = createAuthService({ cognito, sessionStore, logger });
 
   // Express runs the functions of a route from left to right: first the two limiters (by IP address
   // and by email), then the controller. The other way round, Cognito would be called before anyone
