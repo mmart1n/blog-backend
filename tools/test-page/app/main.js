@@ -94,6 +94,7 @@ function updateFooter() {
         t('Explore'),
         link('#/', t('Home')),
         link('#/blog', t('Blog')),
+        link('/dev/', t('Test page')),
         link('https://github.com/mmart1n/blog-backend', t('Source code')),
       ),
       column(

@@ -34,6 +34,7 @@ const BG = {
     'Истории за частите на един сайт, които никой не вижда.',
   Explore: 'Разгледайте',
   Topics: 'Теми',
+  'Test page': 'Тестова страница',
   'Source code': 'Изходен код',
   'Only two cookies, and both are for your login.':
     'Само две бисквитки и двете са за входа ви.',

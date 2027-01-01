@@ -61,6 +61,12 @@
         background: var(--primary);
         color: var(--on-primary);
       }
+      /* Beside the title. The free space goes between the link and the language. */
+      header a {
+        margin-right: auto;
+        color: inherit;
+        font-weight: 500;
+      }
       /* Two radio buttons that look like one button with two halves. */
       .segments {
         display: flex;
@@ -401,6 +407,7 @@
   <body>
     <header>
       <h1>API test page</h1>
+      <a href="/dev/app/">Demo app</a>
       <div
         class="segments"
         role="radiogroup"

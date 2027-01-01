@@ -66,7 +66,7 @@ After a login, the browser sends two cookies with every request (ADR 0028), and 
 - **The services check the role again** (from M6 on). The gateway is not the only protection.
 
 ## Consequences
-**What the frontend must do:**
+**What the frontend must do,** in short. The full notes, with tabs, guards and every error code, are in [frontend-auth.md](../frontend-auth.md), and the demo app at `https://localhost/dev/app/` (`tools/test-page/app/`) shows it in a browser:
 - **At the start of a page,** call `user-info` if at least one of the two cookies is there. During server-side rendering, the Angular server does this: it passes the visitor's cookies and IP address on to the gateway, and the `Set-Cookie` headers of the answer back to the browser. Without the IP address, all visitors would share one rate limit.
 - **After a `401 AUTH_SESSION_INVALIDATED` on a read,** send it once more. The Angular server sends it without the cookies, because it still has the old ones from the visitor's request.
 - **After a 503 from `user-info`,** treat the login as unknown, not as logged out. But if `__Host-csrf` is missing, the user has logged out, and the page shows that.
