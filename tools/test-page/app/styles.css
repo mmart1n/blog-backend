@@ -372,7 +372,7 @@ body:has(.home) {
 }
 body:has(.home) header {
   border-color: rgb(255 255 255 / 0.1);
-  background: rgb(6 28 24 / 0.6);
+  background: rgb(6 28 24 / 0.9);
   color: #fff;
   color-scheme: dark;
 }
@@ -547,6 +547,169 @@ body:has(.home) header {
   background: #8c2347;
 }
 
+.journey {
+  margin-bottom: 4.5rem;
+  text-align: center;
+}
+.journey h2 {
+  font-size: 2.5rem;
+}
+.journey .lead {
+  margin: 0.6rem auto 0;
+}
+.map {
+  /* The size of all drawings, and the width of the three stops together. */
+  --size: 1;
+  --width: 100%;
+  position: relative;
+  margin-top: 4.5rem;
+}
+.stops {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: var(--width);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stop {
+  padding-top: calc(2.5rem * var(--size));
+}
+.stop.lock {
+  padding-top: 0;
+}
+.stop h3 {
+  margin-top: 2.25rem;
+  font-size: 1.3125rem;
+}
+.stop p {
+  max-width: 17rem;
+  margin: 0.3rem auto 0;
+  color: var(--soft);
+  text-wrap: balance;
+}
+.stop-picture {
+  --circle: light-dark(#f4c5b2, #6b2f22);
+  --stripe: light-dark(#eda88e, #87412f);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(16rem * var(--size));
+  height: calc(16rem * var(--size));
+  margin: 0 auto;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 105% 30%,
+      transparent 26%,
+      var(--stripe) 26.5% 29%,
+      transparent 29.5%
+    ),
+    radial-gradient(
+      circle at 0% 92%,
+      transparent 32%,
+      var(--stripe) 32.5% 35%,
+      transparent 35.5%
+    ),
+    radial-gradient(
+      circle at 8% -4%,
+      transparent 24%,
+      var(--stripe) 24.5% 27%,
+      transparent 27.5%
+    ),
+    var(--circle);
+}
+.lock .stop-picture {
+  --circle: light-dark(#f7dc9f, #6a4d13);
+  --stripe: light-dark(#efc566, #8a661d);
+}
+.database .stop-picture {
+  --circle: light-dark(#b9d8cc, #1d4b40);
+  --stripe: light-dark(#8fc0ae, #2b6657);
+}
+.journey img {
+  position: absolute;
+  width: calc(18.25rem * var(--size));
+  height: auto;
+  filter: drop-shadow(0 14px 14px rgb(8 35 40 / 0.22));
+  animation: float 6s ease-in-out infinite alternate;
+}
+.lock img {
+  animation-duration: 7s;
+}
+.database img {
+  animation-duration: 8s;
+}
+@keyframes float {
+  from {
+    transform: translateY(5px);
+  }
+  to {
+    transform: translateY(-9px) rotate(1deg);
+  }
+}
+.stop-number {
+  position: absolute;
+  bottom: -1.5rem;
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 5px solid var(--page);
+  border-radius: 50%;
+  background: var(--sun);
+  color: #2b1a04;
+  font: 700 1.375rem var(--display);
+}
+.line {
+  position: absolute;
+  top: 0;
+  height: calc(25rem * var(--size));
+  overflow: visible;
+  fill: none;
+  stroke: light-dark(#d9472b, #ff8a65);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: 17 15;
+}
+.line path {
+  vector-effect: non-scaling-stroke;
+}
+/* From the left edge of the window to the middle of the first circle. */
+.start {
+  left: calc(50% - 50vw);
+  width: calc(50vw - 50% + var(--width) / 6);
+}
+.between {
+  left: 0;
+  width: var(--width);
+}
+/* From the middle of the last circle to the flame of the rocket, at the right edge of the window. */
+.finish {
+  left: calc(var(--width) * 5 / 6);
+  width: calc(50vw + 50% - var(--width) * 5 / 6 - 11.3rem * var(--size));
+}
+.rocket {
+  position: absolute;
+  top: calc(-11.7rem * var(--size));
+  right: calc(50% - 50vw);
+  width: calc(14.375rem * var(--size));
+  /* The picture has an empty margin on the right, which would reach past the window. */
+  overflow-x: clip;
+}
+.journey .rocket img {
+  position: static;
+  display: block;
+  width: calc(16.875rem * var(--size));
+  max-width: none;
+  animation: none;
+}
+.down,
+.finish-down {
+  display: none;
+}
+
 /* Drops of ink that slowly change their shape. */
 .art {
   position: relative;
@@ -589,8 +752,9 @@ body:has(.home) header {
 }
 
 .section-title {
-  margin-bottom: 1.25rem;
-  font-size: 1.625rem;
+  margin-bottom: 3.25rem;
+  font-size: 2.5rem;
+  text-align: center;
 }
 .posts {
   display: grid;
@@ -942,6 +1106,67 @@ body:has(#demoTools:not([hidden])) footer {
   }
 }
 
+/* Less room beside the last stop: everything gets smaller, and the stops move to the left. Otherwise
+   the rocket would be above the last circle. */
+@media (max-width: 90rem) {
+  .map {
+    --size: 0.8;
+    --width: min(100%, (50vw + 50% - 17.5rem) * 1.2);
+  }
+}
+/* The rocket needs the place beside the title, so the title gets narrower. */
+@media (max-width: 78rem) {
+  .journey h2 {
+    max-width: 27rem;
+    margin: 0 auto;
+  }
+}
+/* The stops below each other, with the line running down between them. */
+@media (max-width: 62rem) {
+  .map {
+    --size: 1;
+    --width: 100%;
+    margin-top: 2rem;
+  }
+  .stops {
+    grid-template-columns: 1fr;
+  }
+  .stop {
+    padding-top: 0;
+  }
+  .start,
+  .between,
+  .finish {
+    display: none;
+  }
+  .down {
+    position: static;
+    display: block;
+    width: 16rem;
+    height: 6rem;
+    margin: 0.75rem auto;
+  }
+  .rocket {
+    position: relative;
+    top: auto;
+    right: auto;
+    left: 3.5rem;
+    width: 12rem;
+    margin: 0.75rem auto 0;
+  }
+  .journey .rocket img {
+    width: 14rem;
+  }
+  .finish-down {
+    top: auto;
+    bottom: 0;
+    left: calc(50% - 11rem);
+    display: block;
+    width: 22rem;
+    height: 14.5rem;
+  }
+}
+
 @media (max-width: 52rem) {
   .round.phone {
     display: inline-flex;
@@ -1067,7 +1292,9 @@ body:has(#demoTools:not([hidden])) footer {
   .centered {
     margin: 1.5rem 0 2rem;
   }
-  .centered h2 {
+  .centered h2,
+  .journey h2,
+  .section-title {
     font-size: 1.875rem;
   }
   .topics {

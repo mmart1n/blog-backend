@@ -59,6 +59,18 @@ const BG = {
     'Раздели, защитени страници и екрани, които не подскачат.',
   'What happens when a part of the system is down.':
     'Какво става, когато част от системата не работи.',
+  'What happens when you press “Log in”?':
+    'Какво става, когато натиснете „Вход“?',
+  'Three stops, less than a second.': 'Три спирки за по-малко от секунда.',
+  'You press “Log in”': 'Натискате „Вход“',
+  'The browser sends your email and password.':
+    'Браузърът изпраща имейла и паролата ви.',
+  'The gateway checks them': 'Сървърът ги проверява',
+  'Only it may talk to the service with the accounts.':
+    'Само той има достъп до услугата с профилите.',
+  'Redis remembers you': 'Redis ви запомня',
+  'And your browser gets a cookie for next time.':
+    'А браузърът ви получава бисквитка за следващия път.',
   'Fresh ink': 'Прясно мастило',
   'Placeholders for now. The real posts arrive with milestone 7.':
     'Засега са само примерни. Истинските публикации идват в етап 7.',

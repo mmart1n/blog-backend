@@ -96,6 +96,110 @@ const createIcon = (name) => {
   return span;
 };
 
+const STOPS = [
+  [
+    'You press “Log in”',
+    'The browser sends your email and password.',
+    'browser',
+  ],
+  [
+    'The gateway checks them',
+    'Only it may talk to the service with the accounts.',
+    'lock',
+  ],
+  [
+    'Redis remembers you',
+    'And your browser gets a cookie for next time.',
+    'database',
+  ],
+];
+
+const createPicture = (name) =>
+  h('img', {
+    src: `images/${name}.webp`,
+    alt: '',
+    width: 700,
+    height: 700,
+    loading: 'lazy',
+  });
+
+// Stretched to the free width. The CSS keeps the line equally thick everywhere.
+const createLine = (name, width, height, ...paths) =>
+  `<svg class="line ${name}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+    ${paths.map((d) => `<path d="${d}" />`).join('')}
+  </svg>`;
+
+/** The way of a login as a journey: three stops on a dashed line, which ends at a rocket. */
+function createJourney() {
+  const map = h(
+    'div',
+    { class: 'map' },
+    h(
+      'ol',
+      { class: 'stops' },
+      ...STOPS.map(([title, text, picture], index) => {
+        const stop = h(
+          'li',
+          { class: `stop ${picture}` },
+          h(
+            'div',
+            { class: 'stop-picture' },
+            createPicture(picture),
+            h(
+              'span',
+              { class: 'stop-number', 'aria-hidden': 'true' },
+              index + 1,
+            ),
+          ),
+          h('h3', {}, t(title)),
+          h('p', {}, t(text)),
+        );
+        // Only on small screens, where the stops are below each other.
+        if (index < 2) {
+          stop.insertAdjacentHTML(
+            'beforeend',
+            createLine(
+              'down',
+              100,
+              90,
+              index === 0
+                ? 'M50 2C50 40 92 28 84 52S48 50 50 88'
+                : 'M50 2C50 40 8 28 16 52S52 50 50 88',
+            ),
+          );
+        }
+        return stop;
+      }),
+    ),
+    h('div', { class: 'rocket' }, createPicture('rocket')),
+  );
+  map.insertAdjacentHTML(
+    'afterbegin',
+    createLine('start', 100, 400, 'M-2 125C30 60 60 90 100 175') +
+      createLine(
+        'between',
+        1152,
+        400,
+        'M300 190C430 220 470 70 405 62S350 190 470 150',
+        'M690 115C800 60 850 -10 790 -28S735 90 860 135',
+      ) +
+      createLine('finish', 100, 400, 'M0 190C110 275 140 160 100 69') +
+      createLine(
+        'finish-down',
+        352,
+        240,
+        'M176 4C60 30 20 120 60 190S170 240 188 209',
+      ),
+  );
+  return h(
+    'section',
+    { class: 'journey' },
+    h('h2', {}, t('What happens when you press “Log in”?')),
+    h('p', { class: 'lead' }, t('Three stops, less than a second.')),
+    map,
+  );
+}
+
 function renderHome() {
   const hero = h(
     'section',
@@ -138,6 +242,7 @@ function renderHome() {
         ),
       ),
     ),
+    createJourney(),
     h('h2', { class: 'section-title' }, t('Fresh ink')),
     h('div', { class: 'posts' }, ...POSTS.slice(0, 3).map(createPostCard)),
   );
