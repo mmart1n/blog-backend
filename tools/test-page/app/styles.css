@@ -1,0 +1,1365 @@
+:root {
+  /* For parts that follow the theme inside a part that is always dark. */
+  --scheme: light dark;
+  color-scheme: var(--scheme);
+  --page: light-dark(#eef3f4, #0c1719);
+  --meadow: light-dark(#bfd6ca, #15382f);
+  --card: light-dark(#ffffff, #142325);
+  --ink: light-dark(#0e2a30, #e4eff0);
+  --soft: light-dark(#4c666c, #9db4b8);
+  --line: light-dark(#cfdcde, #284045);
+  --accent: light-dark(#c8421c, #ff8a65);
+  --on-accent: light-dark(#ffffff, #2b0d04);
+  --error: light-dark(#b3261e, #ffb4ab);
+  --coral: #e4572e;
+  --sun: #f5b841;
+  --teal: #17868f;
+  --deep: #0e3b43;
+  --display:
+    'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia,
+    serif;
+  --shadow: 0 1px 2px rgb(8 35 40 / 0.08), 0 12px 32px rgb(8 35 40 / 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(
+      60rem 30rem at 100% -5%,
+      color-mix(in srgb, var(--sun) 22%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      50rem 30rem at -10% 20%,
+      color-mix(in srgb, var(--teal) 20%, transparent),
+      transparent
+    ),
+    var(--page);
+  color: var(--ink);
+  font:
+    400 1rem/1.6 'Avenir Next',
+    'Segoe UI Variable Text',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 2.75rem);
+}
+a {
+  color: var(--accent);
+}
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.meta {
+  margin: 0;
+  color: var(--soft);
+  font-size: 0.875rem;
+}
+.lead {
+  text-wrap: pretty;
+  max-width: 34rem;
+  margin: 1rem 0 2rem;
+  color: var(--soft);
+  font-size: 1.125rem;
+}
+
+/* Buttons */
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.75rem;
+  padding: 0 1.35rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    box-shadow 0.15s,
+    background 0.15s;
+}
+.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.primary:hover {
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 35%, transparent);
+  transform: translateY(-1px);
+}
+.quiet {
+  border-color: var(--line);
+}
+.quiet:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.wide {
+  width: 100%;
+}
+.link {
+  height: auto;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* Otherwise the English texts would flash up before the Bulgarian ones. */
+:root[lang='bg']:not([data-translated]) [data-t] {
+  visibility: hidden;
+}
+
+/* Header */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  height: 4.5rem;
+  padding: 0 max(1.5rem, calc((100vw - 72rem) / 2));
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--page) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+.brand {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--ink);
+  font: 600 1.375rem var(--display);
+  text-decoration: none;
+}
+.brand svg {
+  fill: var(--coral);
+  transition: transform 0.4s;
+}
+.brand:hover svg {
+  transform: rotate(-18deg) scale(1.1);
+}
+nav {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: auto;
+}
+nav a {
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  color: var(--soft);
+  font-weight: 600;
+  text-decoration: none;
+}
+nav a:hover {
+  color: var(--ink);
+}
+nav a[aria-current] {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+/* Always the same size, with the buttons and with the circle, so nothing in the header jumps. */
+.auth-slot {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+  width: 15rem;
+  height: 2.75rem;
+}
+.auth-slot .button {
+  padding: 0 1.1rem;
+}
+
+.segments {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+/* For screen readers only. */
+.segments legend,
+.segments input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+.segments label {
+  padding: 0.1rem 0.7rem;
+  border-radius: 999px;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segments label:has(:checked) {
+  background: var(--ink);
+  color: var(--page);
+}
+.segments label:has(:focus-visible) {
+  outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* Set by theme.js. */
+:root[data-theme='light'] {
+  --scheme: light;
+}
+:root[data-theme='dark'] {
+  --scheme: dark;
+}
+/* The `hidden` attribute does nothing on an <svg>, and it would leave a gap above the page. */
+.drawings {
+  display: none;
+}
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#theme {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: -0.75rem;
+}
+#theme summary {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  color: var(--soft);
+  list-style: none;
+  cursor: pointer;
+}
+/* Safari's own small triangle. */
+#theme summary::-webkit-details-marker {
+  display: none;
+}
+#theme summary:hover,
+#theme[open] summary {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  right: 0;
+  display: grid;
+  gap: 0.15rem;
+  width: 10rem;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 1.1rem;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  animation: rise 0.2s;
+}
+.menu button {
+  gap: 0.7rem;
+  justify-content: flex-start;
+  height: 2.4rem;
+  padding: 0 0.8rem;
+  border-radius: 0.75rem;
+  font-size: 0.9375rem;
+}
+.menu button:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.menu button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+
+.account-link {
+  border-radius: 50%;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: linear-gradient(140deg, #b93a16, #8c2347);
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: transform 0.2s;
+}
+.avatar svg {
+  fill: currentcolor;
+}
+.account-link:hover .avatar {
+  transform: scale(1.07);
+}
+.avatar.large {
+  width: 6.5rem;
+  height: 6.5rem;
+  margin: -3.25rem auto 1rem;
+  border: 5px solid var(--card);
+  font-size: 2rem;
+}
+
+/* Pages */
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 75rem;
+  margin: 0 auto;
+  padding: 3rem 1.5rem 5rem;
+}
+.page,
+.form-page {
+  animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.narrow {
+  max-width: 34rem;
+  margin: 0 auto;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* Home. The header lies over the picture, and both always use the dark colors. */
+body:has(.home) {
+  overflow-x: clip;
+  background: var(--page);
+}
+body:has(.home) header {
+  border-color: rgb(255 255 255 / 0.1);
+  background: rgb(6 28 24 / 0.9);
+  color: #fff;
+  color-scheme: dark;
+}
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* As wide as the window, and up under the header. */
+  width: 100vw;
+  /* The picture is 3200 x 1000. Up to very wide windows it only gets wider, not larger. */
+  height: max(46rem, 31.25vw);
+  margin: -7.5rem 0 0 calc(50% - 50vw);
+  padding: 11.5rem 1.5rem 0;
+  background: #0a231d url('hero.svg') center bottom / cover;
+  color: #fff;
+  color-scheme: dark;
+  text-align: center;
+}
+.hero h1 {
+  font-size: clamp(2.5rem, 6vw, 5rem);
+  line-height: 1.08;
+}
+.hero em {
+  display: block;
+  padding-bottom: 0.15em;
+  background: linear-gradient(95deg, #ff8a65 10%, #f9c766 90%);
+  background-clip: text;
+  color: transparent;
+  font-style: normal;
+  filter: drop-shadow(0 2px 10px rgb(6 28 24 / 0.55));
+}
+.search {
+  display: flex;
+  gap: 0.4rem;
+  width: min(36rem, 100%);
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+}
+.hero .search {
+  margin-top: 1.75rem;
+  border-color: rgb(255 255 255 / 0.22);
+  background: rgb(6 28 24 / 0.72);
+  backdrop-filter: blur(10px);
+}
+.search:focus-within {
+  border-color: var(--accent);
+  outline: 3px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.page .search {
+  margin-bottom: 2.5rem;
+}
+.nothing {
+  padding: 3rem 1rem;
+  text-align: center;
+}
+.nothing p {
+  margin: 0 0 1.25rem;
+  color: var(--soft);
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 1.25rem;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+.search input::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.wave {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 100%;
+  height: 11rem;
+  fill: var(--meadow);
+  color-scheme: var(--scheme);
+}
+.wave .wave-line {
+  fill: none;
+  stroke: #f9c766;
+  stroke-width: 1.5;
+  opacity: 0.65;
+  vector-effect: non-scaling-stroke;
+}
+/* Below the picture, the page starts in the green of the wave and slowly gets its normal color. */
+.hero::after {
+  position: absolute;
+  inset: 100% 0 auto;
+  z-index: -1;
+  height: 30rem;
+  background: linear-gradient(var(--meadow), var(--page));
+  color-scheme: var(--scheme);
+  content: '';
+}
+.centered {
+  margin: 2.5rem 0 3rem;
+  text-align: center;
+}
+.centered h2 {
+  max-width: 40rem;
+  margin: 0 auto;
+  font-size: 2.5rem;
+}
+.centered .lead {
+  margin: 0.9rem auto 0;
+  /* A bit stronger than usual, because of the green behind it. */
+  color: color-mix(in srgb, var(--ink) 40%, var(--soft));
+}
+.topics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 5rem;
+  border-radius: 1.5rem;
+  background: color-mix(in srgb, var(--card) 65%, var(--page));
+}
+.topic {
+  padding: 2rem 1.75rem;
+  border-radius: 1.5rem;
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    background 0.25s,
+    box-shadow 0.25s,
+    transform 0.25s;
+}
+/* One card is always raised: the second, until the mouse is over another one. */
+.topic:hover,
+.topics:not(:hover) .topic:nth-child(2) {
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transform: translateY(-0.75rem);
+}
+.topic h3 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 1.375rem;
+}
+.topic p {
+  margin: 0;
+  color: var(--soft);
+}
+.badge {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+  background: #1f5a4a;
+  color: #fff;
+}
+.badge .icon {
+  width: 1.7rem;
+  height: 1.7rem;
+}
+.badge.layers {
+  background: #c8421c;
+}
+.badge.window {
+  background: #f5b841;
+  color: #2b1a04;
+}
+.badge.pulse {
+  background: #8c2347;
+}
+
+.journey {
+  margin-bottom: 4.5rem;
+  text-align: center;
+}
+.journey h2 {
+  font-size: 2.5rem;
+}
+.journey .lead {
+  margin: 0.6rem auto 0;
+}
+.map {
+  /* The size of all drawings, and the width of the three stops together. */
+  --size: 1;
+  --width: 100%;
+  position: relative;
+  margin-top: 4.5rem;
+}
+.stops {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: var(--width);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stop {
+  padding-top: calc(2.5rem * var(--size));
+}
+.stop.lock {
+  padding-top: 0;
+}
+.stop h3 {
+  margin-top: 2.25rem;
+  font-size: 1.3125rem;
+}
+.stop p {
+  max-width: 17rem;
+  margin: 0.3rem auto 0;
+  color: var(--soft);
+  text-wrap: balance;
+}
+.stop-picture {
+  --circle: light-dark(#f4c5b2, #6b2f22);
+  --stripe: light-dark(#eda88e, #87412f);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(16rem * var(--size));
+  height: calc(16rem * var(--size));
+  margin: 0 auto;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 105% 30%,
+      transparent 26%,
+      var(--stripe) 26.5% 29%,
+      transparent 29.5%
+    ),
+    radial-gradient(
+      circle at 0% 92%,
+      transparent 32%,
+      var(--stripe) 32.5% 35%,
+      transparent 35.5%
+    ),
+    radial-gradient(
+      circle at 8% -4%,
+      transparent 24%,
+      var(--stripe) 24.5% 27%,
+      transparent 27.5%
+    ),
+    var(--circle);
+}
+.lock .stop-picture {
+  --circle: light-dark(#f7dc9f, #6a4d13);
+  --stripe: light-dark(#efc566, #8a661d);
+}
+.database .stop-picture {
+  --circle: light-dark(#b9d8cc, #1d4b40);
+  --stripe: light-dark(#8fc0ae, #2b6657);
+}
+.journey img {
+  position: absolute;
+  width: calc(18.25rem * var(--size));
+  height: auto;
+  filter: drop-shadow(0 14px 14px rgb(8 35 40 / 0.22));
+  animation: float 6s ease-in-out infinite alternate;
+}
+.lock img {
+  animation-duration: 7s;
+}
+.database img {
+  animation-duration: 8s;
+}
+@keyframes float {
+  from {
+    transform: translateY(5px);
+  }
+  to {
+    transform: translateY(-9px) rotate(1deg);
+  }
+}
+.stop-number {
+  position: absolute;
+  bottom: -1.5rem;
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 5px solid var(--page);
+  border-radius: 50%;
+  background: var(--sun);
+  color: #2b1a04;
+  font: 700 1.375rem var(--display);
+}
+.line {
+  position: absolute;
+  top: 0;
+  height: calc(25rem * var(--size));
+  overflow: visible;
+  fill: none;
+  stroke: light-dark(#d9472b, #ff8a65);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: 17 15;
+}
+.line path {
+  vector-effect: non-scaling-stroke;
+}
+/* From the left edge of the window to the middle of the first circle. */
+.start {
+  left: calc(50% - 50vw);
+  width: calc(50vw - 50% + var(--width) / 6);
+}
+.between {
+  left: 0;
+  width: var(--width);
+}
+/* From the middle of the last circle to the flame of the rocket, at the right edge of the window. */
+.finish {
+  left: calc(var(--width) * 5 / 6);
+  width: calc(50vw + 50% - var(--width) * 5 / 6 - 11.3rem * var(--size));
+}
+.rocket {
+  position: absolute;
+  top: calc(-11.7rem * var(--size));
+  right: calc(50% - 50vw);
+  width: calc(14.375rem * var(--size));
+  /* The picture has an empty margin on the right, which would reach past the window. */
+  overflow-x: clip;
+}
+.journey .rocket img {
+  position: static;
+  display: block;
+  width: calc(16.875rem * var(--size));
+  max-width: none;
+  animation: none;
+}
+.down,
+.finish-down {
+  display: none;
+}
+
+/* Drops of ink that slowly change their shape. */
+.art {
+  position: relative;
+  aspect-ratio: 1.15;
+  overflow: hidden;
+  border-radius: 2rem;
+  background: linear-gradient(160deg, var(--deep), #0a2429);
+  box-shadow: var(--shadow);
+}
+.art i {
+  position: absolute;
+  border-radius: 58% 42% 38% 62% / 52% 44% 56% 48%;
+  animation: drift 16s ease-in-out infinite alternate;
+}
+.art i:nth-child(1) {
+  inset: 12% 34% 30% 10%;
+  background: linear-gradient(135deg, var(--coral), #f08a4b);
+}
+.art i:nth-child(2) {
+  inset: 38% 12% 12% 42%;
+  background: linear-gradient(135deg, var(--teal), #6cc5bd);
+  mix-blend-mode: screen;
+  animation-duration: 21s;
+}
+.art i:nth-child(3) {
+  inset: 14% 14% 62% 60%;
+  background: var(--sun);
+  animation-duration: 13s;
+}
+.art i:nth-child(4) {
+  inset: 74% 68% 12% 16%;
+  background: #f3ece0;
+  animation-duration: 18s;
+}
+@keyframes drift {
+  to {
+    border-radius: 40% 60% 62% 38% / 46% 58% 42% 54%;
+    transform: translate(5%, -6%) rotate(38deg) scale(1.08);
+  }
+}
+
+.section-title {
+  margin-bottom: 3.25rem;
+  font-size: 2.5rem;
+  text-align: center;
+}
+.posts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 1.5rem;
+}
+.post {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--card);
+  animation: rise 0.5s calc(var(--index) * 60ms) backwards;
+  transition:
+    transform 0.25s,
+    box-shadow 0.25s;
+}
+.post:hover {
+  box-shadow: var(--shadow);
+  transform: translateY(-4px);
+}
+.post-text {
+  padding: 1.1rem 1.35rem 1.5rem;
+}
+.post h3 {
+  margin-top: 0.35rem;
+  font-size: 1.3125rem;
+}
+.cover {
+  height: 10rem;
+}
+.dawn {
+  background:
+    radial-gradient(circle at 72% 88%, var(--sun) 0 22%, transparent 22.5%),
+    linear-gradient(175deg, #8c2347, var(--coral) 75%);
+}
+.reef {
+  background:
+    radial-gradient(circle at 18% 110%, #6cc5bd 0 38%, transparent 38.5%),
+    radial-gradient(circle at 78% 120%, var(--coral) 0 42%, transparent 42.5%),
+    linear-gradient(175deg, var(--deep), var(--teal));
+}
+.moss {
+  background:
+    radial-gradient(circle at 30% 30%, #f3ece0 0 9%, transparent 9.5%),
+    linear-gradient(162deg, transparent 58%, #16403a 58.3%),
+    linear-gradient(196deg, transparent 52%, #2d6a58 52.3%), #a9cdb6;
+}
+.dusk {
+  background:
+    radial-gradient(circle at 76% 32%, #f3ece0 0 10%, transparent 10.5%),
+    linear-gradient(168deg, transparent 66%, #0a2429 66.3%),
+    linear-gradient(175deg, #1c2f5c, #8c4a72);
+}
+
+/* Forms */
+.form-page {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  max-width: 60rem;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.form-art .art {
+  height: 100%;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+.form-side {
+  padding: 3rem;
+}
+.form-side > p {
+  color: var(--soft);
+}
+.field {
+  position: relative;
+  margin-top: 1rem;
+}
+.field input {
+  width: 100%;
+  height: 3.5rem;
+  padding: 1.1rem 1rem 0;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  background: color-mix(in srgb, var(--page) 55%, var(--card));
+  color: var(--ink);
+  font: inherit;
+  transition: border-color 0.15s;
+}
+.field input:focus {
+  border-color: var(--accent);
+  outline: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  outline-offset: 0;
+}
+.field input[aria-invalid] {
+  border-color: var(--error);
+}
+.field label {
+  position: absolute;
+  top: 0.45rem;
+  left: 1.05rem;
+  color: var(--soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  pointer-events: none;
+  transition: 0.15s;
+}
+.field input:placeholder-shown:not(:focus, :autofill) + label {
+  top: 0.95rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+.error,
+.form-error {
+  margin: 0.35rem 0 0;
+  color: var(--error);
+  font-size: 0.875rem;
+}
+.error:empty {
+  display: none;
+}
+.form-error {
+  min-height: 1.4rem;
+  margin: 0.75rem 0;
+}
+.checkbox {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 1rem;
+  cursor: pointer;
+}
+.checkbox input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.form-footer {
+  margin: 1.5rem 0 0;
+  font-size: 0.9375rem;
+}
+
+/* Account */
+.profile {
+  overflow: hidden;
+  padding: 0 2rem 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.profile-band {
+  height: 9rem;
+  margin: 0 -2rem;
+  background:
+    radial-gradient(circle at 15% 120%, var(--sun) 0 35%, transparent 35.5%),
+    radial-gradient(circle at 85% 0%, var(--teal) 0 45%, transparent 45.5%),
+    var(--deep);
+}
+.profile dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.75rem 2rem;
+  margin: 2rem 0;
+  padding: 1.5rem 0;
+  border-block: 1px solid var(--line);
+  text-align: left;
+}
+.profile dt {
+  color: var(--soft);
+}
+.profile dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.notice {
+  margin: 0 0 1.5rem;
+  padding: 0.85rem 1.25rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--sun) 28%, var(--card));
+}
+
+/* Things that lie on top of the page */
+dialog {
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 2rem;
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgb(4 20 24 / 0.35);
+}
+dialog[open] {
+  animation: rise 0.3s;
+}
+dialog::backdrop {
+  background: rgb(6 24 28 / 0.55);
+  backdrop-filter: blur(3px);
+}
+dialog p {
+  margin: 0.75rem 0 1.5rem;
+  color: var(--soft);
+}
+#toast {
+  position: fixed;
+  bottom: 5rem;
+  left: 50%;
+  z-index: 3;
+  max-width: calc(100vw - 2rem);
+  padding: 0.8rem 1.5rem;
+  border-radius: 1.25rem;
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+  opacity: 0;
+  transform: translate(-50%, 1rem);
+  transition: 0.25s;
+  pointer-events: none;
+}
+#toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+#demoTools {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 1rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(12px);
+  font-size: 0.875rem;
+}
+#demoTools[hidden] {
+  display: none;
+}
+#demoTools b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Footer: always dark green, like the hills on the home page. */
+footer {
+  position: relative;
+  margin-top: 5.5rem;
+  padding: 1.5rem max(1.5rem, calc((100vw - 72rem) / 2)) 1.5rem;
+  background: #0a231d;
+  color: #c3d3cd;
+  color-scheme: dark;
+  font-size: 0.9375rem;
+}
+.footer-wave {
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: 0;
+  width: 100%;
+  height: 5.5rem;
+  fill: #0a231d;
+}
+.footer-columns {
+  display: grid;
+  grid-template-columns: 1.8fr 1fr 1fr 1fr;
+  gap: 2rem;
+}
+.footer-columns p {
+  max-width: 18rem;
+  margin: 0;
+}
+.footer-columns .footer-brand {
+  margin-bottom: 0.5rem;
+  color: #fff;
+  font: 600 1.5rem var(--display);
+}
+footer h2 {
+  margin: 0.4rem 0 0.6rem;
+  color: #f9c766;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+footer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+footer a {
+  display: inline-block;
+  padding: 0.25rem 0;
+  color: inherit;
+  text-decoration: none;
+}
+footer a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+.footer-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+  margin-top: 2.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+}
+/* The demo tools lie over the end of the page. */
+body:has(#demoTools:not([hidden])) footer {
+  padding-bottom: 5rem;
+}
+
+/* Sidebar: on larger screens the box itself is gone and its content is part of the header. */
+.phone {
+  display: none;
+}
+#sidebar {
+  display: contents;
+  color: inherit;
+}
+#sidebarSignup {
+  display: none;
+}
+.round {
+  flex-shrink: 0;
+  width: 2.75rem;
+  padding: 0;
+}
+.round:hover {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+@media (max-width: 60rem) {
+  .topics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .footer-columns {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .footer-columns section:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Less room beside the last stop: everything gets smaller, and the stops move to the left. Otherwise
+   the rocket would be above the last circle. */
+@media (max-width: 90rem) {
+  .map {
+    --size: 0.8;
+    --width: min(100%, (50vw + 50% - 17.5rem) * 1.2);
+  }
+}
+/* The rocket needs the place beside the title, so the title gets narrower. */
+@media (max-width: 78rem) {
+  .journey h2 {
+    max-width: 27rem;
+    margin: 0 auto;
+  }
+}
+/* The stops below each other, with the line running down between them. */
+@media (max-width: 62rem) {
+  .map {
+    --size: 1;
+    --width: 100%;
+    margin-top: 2rem;
+  }
+  .stops {
+    grid-template-columns: 1fr;
+  }
+  .stop {
+    padding-top: 0;
+  }
+  .start,
+  .between,
+  .finish {
+    display: none;
+  }
+  .down {
+    position: static;
+    display: block;
+    width: 16rem;
+    height: 6rem;
+    margin: 0.75rem auto;
+  }
+  .rocket {
+    position: relative;
+    top: auto;
+    right: auto;
+    left: 3.5rem;
+    width: 12rem;
+    margin: 0.75rem auto 0;
+  }
+  .journey .rocket img {
+    width: 14rem;
+  }
+  .finish-down {
+    top: auto;
+    bottom: 0;
+    left: calc(50% - 11rem);
+    display: block;
+    width: 22rem;
+    height: 14.5rem;
+  }
+}
+
+@media (max-width: 52rem) {
+  .round.phone {
+    display: inline-flex;
+  }
+  header {
+    gap: 0.5rem;
+    padding: 0 1rem 0 0.5rem;
+  }
+  .brand {
+    margin-right: auto;
+  }
+  /* "Sign up" is in the sidebar. */
+  .auth-slot {
+    width: 6rem;
+  }
+  .auth-slot .signup {
+    display: none;
+  }
+
+  #sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: none;
+    flex-direction: column;
+    gap: 1.25rem;
+    align-items: flex-start;
+    box-sizing: border-box;
+    width: min(19rem, 84vw);
+    height: auto;
+    margin: 0;
+    padding: 0.85rem 1rem 1.5rem;
+    border: 0;
+    border-radius: 0 1.5rem 1.5rem 0;
+    background: var(--card);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    color-scheme: var(--scheme);
+    overflow: visible;
+    transform: translateX(-102%);
+    /* `allow-discrete`: stays visible until it has moved out. */
+    transition:
+      transform 0.25s ease-out,
+      display 0.25s allow-discrete,
+      overlay 0.25s allow-discrete;
+  }
+  #sidebar:popover-open {
+    display: flex;
+    transform: none;
+  }
+  @starting-style {
+    #sidebar:popover-open {
+      transform: translateX(-102%);
+    }
+  }
+  #sidebar::backdrop {
+    background: rgb(6 28 24 / 0.55);
+  }
+  html:has(#sidebar:popover-open) {
+    overflow: hidden;
+  }
+  .sidebar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding-left: 0.9rem;
+    font: 600 1.375rem var(--display);
+  }
+  #sidebar nav {
+    flex-direction: column;
+    width: 100%;
+    margin: 0 0 auto;
+  }
+  #sidebar nav a {
+    padding: 0.7rem 0.9rem;
+    border-radius: 0.875rem;
+    font-size: 1.0625rem;
+  }
+  #sidebarSignup:not([hidden]) {
+    display: block;
+  }
+  #sidebar .segments label {
+    padding: 0.4rem 1.1rem;
+    font-size: 0.9375rem;
+  }
+  #theme {
+    margin-left: 0;
+  }
+  #theme summary {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    width: auto;
+    height: 2.75rem;
+    padding: 0 1.1rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+  }
+  #theme .phone {
+    display: inline;
+    font-weight: 600;
+  }
+  /* At the bottom of the sidebar there is only room above. */
+  .menu {
+    inset: auto auto calc(100% + 0.6rem) 0;
+  }
+}
+
+@media (max-width: 48rem) {
+  main {
+    padding-top: 2rem;
+  }
+  .hero {
+    height: 38rem;
+    margin-top: -6.5rem;
+    padding-top: 9rem;
+    /* Moves the sun into the small part of the picture that fits. */
+    background-position: 68% bottom;
+  }
+  .wave {
+    height: 6rem;
+  }
+  .centered {
+    margin: 1.5rem 0 2rem;
+  }
+  .centered h2,
+  .journey h2,
+  .section-title {
+    font-size: 1.875rem;
+  }
+  .topics {
+    margin-bottom: 3.5rem;
+  }
+  .form-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-art {
+    height: 7rem;
+  }
+  .form-side {
+    padding: 2rem 1.5rem;
+  }
+  body:has(#demoTools:not([hidden])) footer {
+    padding-bottom: 8rem;
+  }
+}
+
+/* Phones: one topic per row, with the icon beside the text. */
+@media (max-width: 36rem) {
+  .topics {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+    background: none;
+  }
+  .topic,
+  .topics .topic:hover,
+  .topics:not(:hover) .topic:nth-child(2) {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    padding: 1.1rem;
+    border: 1px solid var(--line);
+    background: var(--card);
+    box-shadow: none;
+    transform: none;
+  }
+  .topic:active {
+    transform: scale(0.98);
+  }
+  /* Only with a mouse: on a touch screen, the effect would stay after the tap. */
+  @media (hover: hover) {
+    .topics .topic:hover {
+      border-color: transparent;
+      box-shadow: var(--shadow);
+      transform: translateY(-4px);
+    }
+  }
+  .badge {
+    flex-shrink: 0;
+  }
+  .topic h3 {
+    margin: 0 0 0.15rem;
+  }
+  .footer-columns {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
