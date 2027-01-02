@@ -90,6 +90,12 @@ so you see the steps that led to it. Named after the trail of crumbs in the fair
 
 Trying many passwords (or codes) until one works. The usual defence is a limit on attempts.
 
+### Business logic
+
+The steps and rules that make up what the application does, without the technical parts around them.
+"Only the author may edit a comment" is business logic; "answer with status 200" is not. It belongs
+in a [service](#service).
+
 ### Cache
 
 A copy of data kept somewhere faster, so the slow source (a database, another service) is asked
@@ -218,6 +224,12 @@ Passing the trace id from one service to the next inside the request itself, so 
 spans end up in one trace. For HTTP it's the `traceparent` header; for gRPC, the metadata; for a
 queue message, its attributes. Like a relay race baton: without it, the next runner starts a new
 race.
+
+### Controller
+
+The function that handles one address of the API. It checks the request, calls a [service](#service)
+and builds the answer: status, body, cookies. More in
+[Controllers and services](controllers-vs-services.md).
 
 ### Cookie
 
@@ -372,6 +384,12 @@ Redis deleting keys by itself to free memory when it reaches `maxmemory`, chosen
 The part of the OpenTelemetry SDK that sends finished spans (or metrics, or logs) out of the
 process, in a given format to a given address. The OTLP exporter sends them to Jaeger or a
 Collector; the in-memory exporter keeps them in an array for tests.
+
+### Factory
+
+A function that builds an object and returns it, and gets everything the object needs as arguments.
+Example: `createAuthService({ cognito, sessionStore, logger })`. A test calls the same function with
+stand-ins instead of the real Cognito and Redis.
 
 ### Fail closed
 
@@ -533,6 +551,12 @@ often** each key is read and deletes the least popular one.
 A small programming language that Redis can run inside the server. You send a script, and Redis
 runs it as one atomic step, so it can read a value, decide, and write, with nothing else in between.
 
+### Middleware
+
+A function that runs before the [controller](#controller), usually for many routes. It can let the
+request continue, or stop it with an error. Like an Angular route guard or HTTP interceptor, but on
+the server. Example: `enforceSession` checks the session of every request that passes it.
+
 ### Monkey patching
 
 Replacing a function of another module at runtime with your own version, which usually does
@@ -681,6 +705,12 @@ that produced an error.
 A second (or third, ...) Redis server that keeps a live copy of the primary's data. It can answer
 reads, and takes over if the primary dies.
 
+### Repository
+
+The only code that reads and writes one kind of data in the database, for example the users. The
+[service](#service) asks it for "the user with this id" and doesn't know which query that needs. Not
+to be confused with a Git repository, which holds the source code.
+
 ### Round trip
 
 Sending a request and getting its answer back over the network. Inside one data centre about 0.2 to
@@ -722,6 +752,16 @@ they promote a replica and tell clients the new address.
 
 You do not choose or manage servers or their size. The provider adds and removes capacity by itself,
 and you pay for what you use. Examples: ElastiCache Serverless, AWS Lambda.
+
+### Service
+
+The word has two meanings in these docs:
+
+- **A part of the code:** the layer with the [business logic](#business-logic), such as
+  `auth.service.ts`. It knows nothing about HTTP. More in
+  [Controllers and services](controllers-vs-services.md).
+- **A running program:** one of our apps, such as the gateway or the worker. Many of them together
+  are called microservices.
 
 ### Session
 
